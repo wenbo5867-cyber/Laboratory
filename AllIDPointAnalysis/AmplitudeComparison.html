@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AmplitudeComparison</title>
+<link rel="stylesheet" href="../CSS/001.css">
+<link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+<!-- SheetJS 用于解析/写入 Excel -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- Plotly 用于绘图 -->
+<script src="https://cdn.plot.ly/plotly-2.20.0.min.js"></script>
+
+<style>
+  body { font-family: Arial, "Microsoft Yahei", sans-serif; background:#f5f7fb; color:#222; margin:18px; }
+  .container { max-width:1100px; margin:0 auto; }
+  .card { background:#fff; padding:14px; border-radius:10px; box-shadow:0 6px 18px rgba(20,30,40,0.06); margin-bottom:16px; }
+  .upload { border:2px dashed #d7e3f2; padding:18px; text-align:center; border-radius:8px; cursor:pointer; background:#fcfeff; }
+  .controls{ display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  input[type=number]{ padding:8px; border-radius:6px; border:1px solid #cfd8e3; width:140px; }
+  button{ padding:8px 12px; border-radius:6px; border:0; cursor:pointer; }
+  .btn-primary{ background:#1976d2; color:#fff; }
+  .btn-ghost{ background:#fff; border:1px solid #cfd8e3; color:#222; }
+  .small{ font-size:0.9rem; color:#666; }
+  #plotArea{ display:flex; gap:12px; margin-top:12px; }
+  #plot{ width:100%; height:540px; }
+  #status{ margin-top:10px; color:#444; }
+  select { min-width:200px; padding:8px; border-radius:6px; border:1px solid #cfd8e3; }
+</style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+
+    <!-- 深度分析下拉框-->
+     <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+  </div>
+  <div class="container">
+    <h2>AmplitudeComparison</h2>
+
+    <div class="card">
+      <div class="upload" id="uploadArea">📂 点击或拖拽上传 Excel/CSV（必须包含列：ID, X, Y, Time）<br><small class="small">支持 .xlsx / .csv</small>
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" style="display:none">
+      </div>
+
+      <div class="controls">
+        <label class="small">最大分析 ID（selectedID）：</label>
+        <input id="selectedID" type="number" min="1" placeholder="例如 5">
+        <button id="analyzeBtn" class="btn-primary" disabled>开始分析</button>
+
+        <label class="small">或直接选择 ID 子集：</label>
+        <select id="idSelect" multiple size="6"></select>
+        <button id="analyzeSelected" class="btn-ghost" disabled>仅分析选中 ID</button>
+
+        <div style="margin-left:auto; display:flex; gap:8px;">
+          <button id="exportExcel" class="btn-ghost" disabled>导出结果 Excel</button>
+          <button id="exportSVG" class="btn-ghost" disabled>导出图像 SVG</button>
+        </div>
+      </div>
+
+      <div id="status" class="small">状态：等待上传文件。</div>
+    </div>
+
+    <div class="card">
+      <h3>所有 ID 平均振幅对比</h3>
+      <div id="plot"></div>
+    </div>
+  </div>
+
+<script>
+  document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+    });
+/* ===========================
+   全局变量
+   =========================== */
+let rawRows = [];         // 原始解析行（小写键）
+let uniqueIDs = [];       // 所有 id 列表（数字）
+let lastResult = null;    // 存放结果表，便于导出
+
+/* ===========================
+   工具：状态显示 & 辅助函数
+   =========================== */
+const statusEl = document.getElementById('status');
+function setStatus(msg){ statusEl.textContent = '状态：' + msg; }
+
+function isNumeric(v){ return !isNaN(v) && v !== null && v !== ''; }
+
+/* ===========================
+   上传与解析 Excel / CSV
+   =========================== */
+const uploadArea = document.getElementById('uploadArea');
+const fileInput = document.getElementById('fileInput');
+
+uploadArea.addEventListener('click', ()=> fileInput.click());
+uploadArea.addEventListener('dragover', e=>{ e.preventDefault(); uploadArea.style.borderColor = '#90caf9'; });
+uploadArea.addEventListener('dragleave', e=>{ uploadArea.style.borderColor = '#d7e3f2'; });
+uploadArea.addEventListener('drop', e=>{ e.preventDefault(); uploadArea.style.borderColor = '#d7e3f2'; if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); });
+fileInput.addEventListener('change', e=>{ if(e.target.files.length) handleFile(e.target.files[0]); });
+
+function handleFile(file){
+  if(!file) return;
+  const fname = file.name.toLowerCase();
+  if(!(fname.endsWith('.xlsx')||fname.endsWith('.xls')||fname.endsWith('.csv'))){
+    setStatus('不支持的文件类型，请上传 .xlsx 或 .csv');
+    return;
+  }
+  setStatus('解析文件中...');
+  const reader = new FileReader();
+  reader.onload = evt=>{
+    try{
+      let wb;
+      if(fname.endsWith('.csv')){
+        // CSV：按文本读取
+        const csvText = evt.target.result;
+        wb = XLSX.read(csvText, {type:'string'});
+      } else {
+        wb = XLSX.read(evt.target.result, {type:'array'});
+      }
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      let rows = XLSX.utils.sheet_to_json(ws, {defval: ''});
+      if(!rows || !rows.length){ setStatus('文件为空或无法解析'); return; }
+
+      // 列名标准化为小写键
+      rawRows = rows.map(r=>{
+        const nr = {};
+        Object.keys(r).forEach(k=> nr[k.toString().trim().toLowerCase()] = r[k]);
+        return nr;
+      });
+
+      // 检查必须列 id,x,y,time 是否存在（不区分大小写）
+      const keys = Object.keys(rawRows[0]);
+      if(!(keys.includes('id') && keys.includes('x') && keys.includes('y') && keys.includes('time'))){
+        setStatus('表头需包含：ID, X, Y, Time（不区分大小写）');
+        rawRows = [];
+        return;
+      }
+
+      // 生成唯一 ID 列表（数字化）
+      uniqueIDs = Array.from(new Set(rawRows.map(r => Number(r.id)).filter(v=>!isNaN(v)))).sort((a,b)=>a-b);
+
+      if(!uniqueIDs.length){ setStatus('未检索到有效 ID'); return; }
+      populateIDSelect();
+      document.getElementById('analyzeBtn').disabled = false;
+      document.getElementById('analyzeSelected').disabled = false;
+      setStatus(`已加载 ${rawRows.length} 行，检测到 ${uniqueIDs.length} 个 ID`);
+    }catch(err){
+      setStatus('解析失败：' + err.message);
+      rawRows = [];
+    }
+  };
+
+  if(fname.endsWith('.csv')) reader.readAsText(file);
+  else reader.readAsArrayBuffer(file);
+}
+
+function populateIDSelect(){
+  const sel = document.getElementById('idSelect');
+  sel.innerHTML = '';
+  uniqueIDs.forEach(id=>{
+    const opt = document.createElement('option');
+    opt.value = id; opt.text = id.toString();
+    sel.appendChild(opt);
+  });
+}
+
+/* ===========================
+   MATLAB 等效滤波：filtfilt + 移动平均窗口 5
+   说明：MATLAB 里你用了：
+     b = (1/windowSize)*ones(1,windowSize);
+     a = 1;
+     filtfilt(b,a,x)
+   我们前端用“前向移动平均 + 反向移动平均”近似 filtfilt（零相位）。
+   =========================== */
+function movingAverage(arr, windowSize){
+  if(!arr || arr.length===0) return [];
+  const half = Math.floor(windowSize/2);
+  const n = arr.length;
+  const out = new Array(n).fill(NaN);
+  // 简单边界处理：对边界使用可用元素的平均（等效 MATLAB 的 conv 边缘行为的近似）
+  for(let i=0;i<n;i++){
+    let s=0,c=0;
+    for(let j=Math.max(0,i-half); j<=Math.min(n-1,i+half); j++){
+      const v = Number(arr[j]);
+      if(!isNaN(v)){ s+=v; c++; }
+    }
+    out[i] = c ? s/c : NaN;
+  }
+  return out;
+}
+
+function filtfilt_movingAverage(arr, windowSize){
+  // 近似零相位：先前向，再反向
+  const fwd = movingAverage(arr, windowSize);
+  const rev = movingAverage(fwd.slice().reverse(), windowSize).reverse();
+  return rev;
+}
+
+/* ===========================
+   主计算函数：与 MATLAB 一致
+   - 对每个 ID：
+     x_filtered = filtfilt(b,a,x)
+     mean_amp_x = mean(abs(x_filtered - mean(x_filtered)))
+   - analyzeIDs = uniqueIDs <= selectedID
+   =========================== */
+function computeForIDs(analyzeIDs){
+  const mean_amp_x = [];
+  const mean_amp_y = [];
+
+  for(let id of analyzeIDs){
+    // 选出该 ID 的记录，并按 Time 升序（如果 Time 可解析）
+    let recs = rawRows.filter(r => Number(r.id) === id);
+    // 尝试按 time 排序（兼容多种 Time 格式）
+    recs.sort((A,B)=>{
+      const ta = new Date(A.time), tb = new Date(B.time);
+      if(!isNaN(ta) && !isNaN(tb)) return ta - tb;
+      return 0;
+    });
+
+    const x = recs.map(r => {
+      const v = Number(r.x); return isNaN(v) ? NaN : v;
+    });
+    const y = recs.map(r => {
+      const v = Number(r.y); return isNaN(v) ? NaN : v;
+    });
+
+    // 如果长度不足，返回 NaN（与 MATLAB 行为类似：mean([]) -> NaN）
+    if(x.length === 0 || y.length === 0){
+      mean_amp_x.push(NaN); mean_amp_y.push(NaN);
+      continue;
+    }
+
+    const windowSize = 5;
+    const x_filt = filtfilt_movingAverage(x, windowSize);
+    const y_filt = filtfilt_movingAverage(y, windowSize);
+
+    // 计算 mean(abs(filtered - mean(filtered)))
+    const mean_x = mean_ignoreNaN(x_filt);
+    const mean_y = mean_ignoreNaN(y_filt);
+
+    const diffs_x = x_filt.map(v => isNaN(v) ? NaN : Math.abs(v - mean_x)).filter(v => !isNaN(v));
+    const diffs_y = y_filt.map(v => isNaN(v) ? NaN : Math.abs(v - mean_y)).filter(v => !isNaN(v));
+
+    mean_amp_x.push(diffs_x.length ? (diffs_x.reduce((s,v)=>s+v,0)/diffs_x.length) : NaN);
+    mean_amp_y.push(diffs_y.length ? (diffs_y.reduce((s,v)=>s+v,0)/diffs_y.length) : NaN);
+  }
+
+  return {mean_amp_x, mean_amp_y};
+}
+
+function mean_ignoreNaN(arr){
+  const a = arr.filter(v=>!isNaN(v));
+  return a.length ? a.reduce((s,v)=>s+v,0)/a.length : NaN;
+}
+
+/* ===========================
+   绘图：与 MATLAB 样式尽量一致（分组柱状图，柱顶显示数值）
+   =========================== */
+function drawBarComparison(analyzeIDs, meanX, meanY){
+  // 把 NaN 转成 null（Plotly 显示空）
+  const mx = meanX.map(v => isNaN(v) ? null : Number(v));
+  const my = meanY.map(v => isNaN(v) ? null : Number(v));
+
+  const traceX = {
+    x: analyzeIDs.map(String),
+    y: mx,
+    name: 'X方向',
+    type: 'bar',
+    text: mx.map(v => v===null ? '' : v.toFixed(2)),
+    textposition: 'outside'
+  };
+  const traceY = {
+    x: analyzeIDs.map(String),
+    y: my,
+    name: 'Y方向',
+    type: 'bar',
+    text: my.map(v => v===null ? '' : v.toFixed(2)),
+    textposition: 'outside'
+  };
+
+  const layout = {
+    title: '所有ID平均振幅对比',
+    barmode: 'group',
+    xaxis: { title: 'ID' },
+    yaxis: { title: '振幅' },
+    margin: { t: 60, b: 120 },
+    legend: { orientation: 'h', x: 0.5, xanchor: 'center', y: -0.15 },
+    showlegend: true
+  };
+
+  Plotly.react('plot', [traceX, traceY], layout, {responsive: true});
+}
+
+/* ===========================
+   UI 事件：分析主流程
+   =========================== */
+document.getElementById('analyzeBtn').addEventListener('click', ()=>{
+  const sel = Number(document.getElementById('selectedID').value);
+  if(!isNumeric(sel) || sel <= 0){ setStatus('请输入合法的最大 ID（selectedID）'); return; }
+  if(!uniqueIDs.length){ setStatus('请先上传数据'); return; }
+
+  const analyzeIDs = uniqueIDs.filter(id => id <= sel);
+  if(!analyzeIDs.length){ setStatus('未找到符合条件的 analyze IDs'); return; }
+
+  setStatus('正在计算...');
+  // Small timeout 保证 UI 更新
+  setTimeout(()=>{
+    const result = computeForIDs(analyzeIDs);
+    // 保存结果供导出
+    lastResult = {analyzeIDs, mean_amp_x: result.mean_amp_x, mean_amp_y: result.mean_amp_y};
+    drawBarComparison(analyzeIDs, result.mean_amp_x, result.mean_amp_y);
+    setStatus(`计算完成：共 ${analyzeIDs.length} 个 ID（ID ≤ ${sel}）`);
+    document.getElementById('exportExcel').disabled = false;
+    document.getElementById('exportSVG').disabled = false;
+  }, 50);
+});
+
+document.getElementById('analyzeSelected').addEventListener('click', ()=>{
+  const opts = Array.from(document.getElementById('idSelect').selectedOptions).map(o=>Number(o.value));
+  if(!opts.length){ setStatus('请先在选择框中选 ID'); return; }
+  setStatus('正在计算...');
+  setTimeout(()=>{
+    const result = computeForIDs(opts);
+    lastResult = {analyzeIDs: opts, mean_amp_x: result.mean_amp_x, mean_amp_y: result.mean_amp_y};
+    drawBarComparison(opts, result.mean_amp_x, result.mean_amp_y);
+    setStatus(`仅绘制选中 ID（共 ${opts.length}）`);
+    document.getElementById('exportExcel').disabled = false;
+    document.getElementById('exportSVG').disabled = false;
+  }, 50);
+});
+
+/* ===========================
+   导出：Excel（writetable 类似） & 导出 SVG
+   =========================== */
+document.getElementById('exportExcel').addEventListener('click', ()=>{
+  if(!lastResult){ setStatus('无结果可导出'); return; }
+  const ids = lastResult.analyzeIDs;
+  const A = ids.map((id, idx)=>({
+    ID: id,
+    MeanAmp_X: (isNaN(lastResult.mean_amp_x[idx]) ? '' : Number(lastResult.mean_amp_x[idx].toFixed(2))),
+    MeanAmp_Y: (isNaN(lastResult.mean_amp_y[idx]) ? '' : Number(lastResult.mean_amp_y[idx].toFixed(2)))
+  }));
+  const ws = XLSX.utils.json_to_sheet(A);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'AmplitudeComparison');
+  const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  const blob = new Blob([wbout], {type:"application/octet-stream"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `AmplitudeComparison_${(new Date()).toISOString().slice(0,10)}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+  setStatus('Excel 已生成并开始下载');
+});
+
+document.getElementById('exportSVG').addEventListener('click', ()=>{
+  const gd = document.getElementById('plot');
+  Plotly.toImage(gd, {format:'svg', width:1400, height:900}).then(dataUrl=>{
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'AmplitudeComparison_plot.svg';
+    document.body.appendChild(a); a.click(); a.remove();
+    setStatus('图像（SVG）已生成并开始下载');
+  }).catch(err=>{
+    setStatus('导出 SVG 失败：' + err.message);
+  });
+});
+
+</script>
+</body>
+</html>

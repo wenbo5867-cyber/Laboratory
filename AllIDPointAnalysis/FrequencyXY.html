@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XY箱线图 - 实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+
+  <!-- Plotly -->
+  <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+
+  <!-- SheetJS -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+  <style>
+    #plot { width: 100%; height: 600px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item " id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+
+    <!-- 深度分析下拉框 -->
+    <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+
+  <main class="main-content">
+    <section class="content-section">
+      <h2>所有 ID 的 X/Y 箱线图</h2>
+
+      <!-- 上传Excel区域 -->
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display: none;">
+        </div>
+        <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+      </div>
+
+      <!-- 状态显示区域 -->
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+
+      <!-- 操作按钮区域 -->
+      <div class="action-section">
+        <button class="upload-btn" id="analyzeBtn" disabled>分析</button>
+        <button class="download-btn" id="downloadBtn" disabled>下载SVG</button>
+        <button class="next-btn" id="nextBtn" disabled>点击进行X信号</button>
+      </div>
+
+      <!-- 图表展示区域 -->
+      <div id="plot"></div>
+
+    </section>
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+
+      /* ===================== 导航栏逻辑 ===================== */
+
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) &&
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target) &&
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+
+      // 页面跳转
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+        item.addEventListener('click', function() {
+          const text = this.textContent;
+          const map = {
+            "上传视频": "../index/OpenVideo.html",
+            "剪辑视频": "../index/ClipVideo.html",
+            "视频识别": "../index/VideoRecognition.html",
+            "每个ID点分析结果": "../index/IDPointAnalysis.html",
+            "所有ID点分析结果": "../index/AllIDPointAnalysis.html",
+            "热力图": "../index/HeatMap.html",
+            "样本熵": "../DeepAnalysis/SampleEntropy.html",
+            "近似熵": "../DeepAnalysis/ApproximateEntropy.html",
+            "HFD": "../DeepAnalysis/HFD.html",
+            "RQA": "../DeepAnalysis/RQA.html"
+          };
+          if (map[text]) window.location.href = map[text];
+        });
+      });
+
+      /* ===================== 文件上传逻辑 ===================== */
+
+      const uploadArea = document.getElementById("uploadArea");
+      const fileInput = document.getElementById("fileInput");
+      const selectFileBtn = document.getElementById("selectFileBtn");
+      const uploadStatus = document.getElementById("uploadStatus");
+      const analyzeBtn = document.getElementById("analyzeBtn");
+      const downloadBtn = document.getElementById("downloadBtn");
+      const nextBtn = document.getElementById("nextBtn");
+
+      let excelData = [];
+
+      selectFileBtn.addEventListener("click", () => fileInput.click());
+      uploadArea.addEventListener("click", () => fileInput.click());
+
+      uploadArea.addEventListener("dragover", e => {
+        e.preventDefault();
+        uploadArea.classList.add("drag-over");
+      });
+
+      uploadArea.addEventListener("dragleave", () => uploadArea.classList.remove("drag-over"));
+
+      uploadArea.addEventListener("drop", e => {
+        e.preventDefault();
+        uploadArea.classList.remove("drag-over");
+        if (e.dataTransfer.files.length > 0) {
+          handleFileUpload(e.dataTransfer.files[0]);
+        }
+      });
+
+      fileInput.addEventListener("change", e => {
+        if (e.target.files.length > 0) {
+          handleFileUpload(e.target.files[0]);
+        }
+      });
+
+      function handleFileUpload(file) {
+        if (!(file.name.endsWith(".xlsx") || file.name.endsWith(".xls") || file.name.endsWith(".csv"))) {
+          showStatus("请选择 Excel 文件！", "error");
+          return;
+        }
+
+        showStatus(`文件名: ${file.name}<br>大小: ${(file.size / (1024 * 1024)).toFixed(2)} MB`, "info");
+        readExcel(file);
+      }
+
+      function showStatus(message, status) {
+        uploadStatus.innerHTML = `<p class="${status}">${message}</p>`;
+      }
+
+      function readExcel(file) {
+        const reader = new FileReader();
+        reader.onload = function(event) {
+          const data = new Uint8Array(event.target.result);
+          const workbook = XLSX.read(data, { type: "array" });
+          const sheetName = workbook.SheetNames[0];
+          excelData = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]);
+          showStatus(`Excel 文件加载成功，共 ${excelData.length} 行数据`, "success");
+          analyzeBtn.disabled = false;
+          downloadBtn.disabled = false;
+          nextBtn.disabled = false;
+        };
+        reader.readAsArrayBuffer(file);
+      }
+
+      /* ===================== 分析按钮 ===================== */
+
+      analyzeBtn.addEventListener("click", () => {
+        if (!excelData.length) {
+          alert("请先上传 Excel 文件！");
+          return;
+        }
+        analyzeData(excelData);
+      });
+
+      /* ===================== 下载 SVG 按钮 ===================== */
+
+      downloadBtn.addEventListener("click", () => {
+        Plotly.downloadImage("plot", {
+          format: "svg",
+          filename: "XY_boxplot"
+        });
+      });
+
+      /* ===================== 下一步 ===================== */
+
+      nextBtn.addEventListener("click", () => {
+        window.location.href = "XSignal.html";
+      });
+
+      /* ===================== 工具函数 ===================== */
+
+      function normalizeKey(key) {
+        return key.toLowerCase().replace(/\s+/g, "");
+      }
+
+      /* ===================== 🔥 箱线图分析 ===================== */
+
+      function analyzeData(excelData) {
+
+        const sample = excelData[0];
+        const keyMap = {};
+        Object.keys(sample).forEach(k => keyMap[normalizeKey(k)] = k);
+
+        const idKey = keyMap["id"];
+        const xKey = keyMap["x"];
+        const yKey = keyMap["y"];
+
+        if (!idKey || !xKey || !yKey) {
+          alert("Excel 必须包含 ID, X, Y 列");
+          return;
+        }
+
+        let X_all = [];
+        let Y_all = [];
+
+        excelData.forEach(row => {
+          let xv = parseFloat(row[xKey]);
+          let yv = parseFloat(row[yKey]);
+          if (!isNaN(xv)) X_all.push(xv);
+          if (!isNaN(yv)) Y_all.push(yv);
+        });
+
+        let traceX = {
+          y: X_all,
+          type: "box",
+          name: "X方向",
+          boxmean: true
+        };
+
+        let traceY = {
+          y: Y_all,
+          type: "box",
+          name: "Y方向",
+          boxmean: true
+        };
+
+        let layout = {
+          title: "所有 ID 的 X/Y 分布箱线图",
+          grid: { rows: 1, columns: 2 },
+          xaxis: { title: "X方向" },
+          xaxis2: { title: "Y方向" },
+          yaxis: { title: "值" }
+        };
+
+        Plotly.newPlot("plot", [traceX, traceY], layout, {
+          responsive: true,
+          displaylogo: false,
+          toImageButtonOptions: {
+            format: "svg",
+            filename: "XY_boxplot_all"
+          }
+        });
+      }
+
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <<meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手部关键点热图</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial; padding: 18px; background:#f7f8fb; color:#111 }
+    h1 { font-size:18px; margin:0 0 10px }
+    .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+    label { font-size:13px }
+    #stage { position:relative; display:inline-block; border:1px solid #ddd; background:#000 }
+    canvas { display:block }
+    #overlayCanvas { position:absolute; left:0; top:0 }
+    .controls { margin:10px 0 18px }
+    button, input[type=file], select { padding:8px 10px; font-size:13px }
+    small { color:#555 }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+    
+   <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+
+  <main class="main-content">
+  <section class="content-section">
+    <h2>手部关键点热图 </h2>
+    <div class="controls">
+      <div class="row">
+        <label>选择图片（JPG/PNG）： <input id="imgFile" type="file" accept="image/*"></label>
+        <label>选择 Excel (.xlsx)： <input id="excelFile" type="file" accept=".xlsx,.xls"></label>
+        <button id="drawBtn">生成热图</button>
+        <button id="downloadBtn">下载热图PNG</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label>点大小： <input id="pointSize" type="number" value="8" min="1" style="width:70px"></label>
+        <label>热图平滑半径(px)： <input id="kernelRadius" type="number" value="20" min="1" style="width:80px"></label>
+        <label>热图透明度： <input id="alpha" type="number" step="0.1" min="0" max="1" value="0.5" style="width:70px"></label>
+      </div>
+      <div style="margin-top:8px"><small>说明：Excel 表格应包含列名，列名示例： <code>X</code>, <code>Y</code>, <code>vector</code>（不区分大小写）。坐标以像素为单位，X 对应水平，Y 对应垂直。</small></div>
+    </div>
+
+  <div id="stage">
+    <canvas id="imgCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+  </div>
+  </section>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+    });
+
+  // 工具：读取文件、绘制、卷积、高斯核、jet 颜色映射
+  const imgInput = document.getElementById('imgFile');
+  const excelInput = document.getElementById('excelFile');
+  const drawBtn = document.getElementById('drawBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const imgCanvas = document.getElementById('imgCanvas');
+  const overlayCanvas = document.getElementById('overlayCanvas');
+  const pointSizeInput = document.getElementById('pointSize');
+  const kernelRadiusInput = document.getElementById('kernelRadius');
+  const alphaInput = document.getElementById('alpha');
+
+  let loadedImage = null;
+  let points = []; // {x,y,v}
+
+  imgInput.addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      loadedImage = img;
+      setupCanvas(img.width, img.height);
+      drawImage();
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+
+  excelInput.addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const data = await f.arrayBuffer();
+    const wb = XLSX.read(new Uint8Array(data), {type:'array'});
+    const firstSheetName = wb.SheetNames[0];
+    const sheet = wb.Sheets[firstSheetName];
+    const json = XLSX.utils.sheet_to_json(sheet, {raw:false, defval:null});
+
+    // 尝试从表头中提取 X, Y, vector 列（不区分大小写）
+    points = [];
+    for (const row of json) {
+      const keys = Object.keys(row);
+      let keyX = keys.find(k => k.toLowerCase().trim() === 'x');
+      let keyY = keys.find(k => k.toLowerCase().trim() === 'y');
+      let keyV = keys.find(k => ['vector','vectors','value','speed','magnitude'].includes(k.toLowerCase().trim()));
+      // 备用：若不存在明确列名，尝试常见列名组合
+      if (!keyV) keyV = keys.find(k => k.toLowerCase().includes('vector') || k.toLowerCase().includes('value') || k.toLowerCase().includes('speed'));
+
+      // 如果无法找到 X/Y，则尝试按列顺序映射（不可保证正确）
+      if (!keyX || !keyY) {
+        if (keys.length >= 3) { keyX = keys[0]; keyY = keys[1]; if (!keyV) keyV = keys[2]; }
+      }
+
+      if (keyX && keyY && keyV) {
+        const xv = parseFloat(row[keyX]);
+        const yv = parseFloat(row[keyY]);
+        const vv = parseFloat(row[keyV]);
+        if (!Number.isNaN(xv) && !Number.isNaN(yv) && !Number.isNaN(vv)) {
+          points.push({x: xv, y: yv, v: vv});
+        }
+      }
+    }
+
+    alert('已读取 Excel，点数: ' + points.length + '\n请确保 X/Y/Vector 列存在且以像素为单位。');
+  });
+
+  function setupCanvas(w, h) {
+    imgCanvas.width = w; imgCanvas.height = h;
+    overlayCanvas.width = w; overlayCanvas.height = h;
+    overlayCanvas.style.width = imgCanvas.style.width = w + 'px';
+    overlayCanvas.style.height = imgCanvas.style.height = h + 'px';
+  }
+
+  function drawImage() {
+    if (!loadedImage) return;
+    const ctx = imgCanvas.getContext('2d');
+    ctx.clearRect(0,0,imgCanvas.width,imgCanvas.height);
+    ctx.drawImage(loadedImage, 0, 0, imgCanvas.width, imgCanvas.height);
+  }
+
+  function generateGaussianKernel(radius, sigma) {
+    const size = radius*2 + 1;
+    const kernel = new Float32Array(size*size);
+    const mean = radius;
+    let sum = 0;
+    for (let y=0; y<size; y++){
+      for (let x=0; x<size; x++){
+        const ex = Math.exp(-0.5 * ( (Math.pow((x-mean)/sigma,2) + Math.pow((y-mean)/sigma,2)) ));
+        kernel[y*size+x] = ex;
+        sum += ex;
+      }
+    }
+    // normalize
+    for (let i=0;i<kernel.length;i++) kernel[i] /= sum;
+    return {kernel, size};
+  }
+
+  function convolveFloat32(src, w, h, kernel, ksize) {
+    const half = Math.floor(ksize/2);
+    const out = new Float32Array(w*h);
+    for (let y=0;y<h;y++){
+      for (let x=0;x<w;x++){
+        let val = 0;
+        for (let ky=0; ky<ksize; ky++){
+          for (let kx=0; kx<ksize; kx++){
+            const ix = x + (kx-half);
+            const iy = y + (ky-half);
+            if (ix>=0 && ix<w && iy>=0 && iy<h){
+              val += src[iy*w+ix] * kernel[ky*ksize + kx];
+            }
+          }
+        }
+        out[y*w+x] = val;
+      }
+    }
+    return out;
+  }
+
+  // jet colormap: returns [r,g,b] in [0,255]
+ function turboColor(t) {
+    t = Math.max(0, Math.min(1, t));
+    const r = Math.round(255 * Math.max(0, Math.min(1, 1.0 - 0.4 * Math.abs(2 * t - 1))));
+    const g = Math.round(255 * Math.max(0, Math.min(1, 1.0 - 0.4 * Math.abs(2 * t - 0.5))));
+    const b = Math.round(255 * Math.max(0, Math.min(1, 1.0 - 0.4 * Math.abs(2 * t))));
+    return [r, g, b];
+  }
+
+
+
+  function plasmaColor(t) {
+    t = Math.min(1, Math.max(0, t));
+    const r = Math.round(255 * (1 - Math.exp(-3 * t)));
+    const g = Math.round(255 * (Math.pow(t, 0.5) * 0.8));
+    const b = Math.round(255 * (Math.exp(-4 * t) + 0.1));
+    return [r, g, b];
+  }
+  
+  function jetColor(v){
+    // v expected in [0,1]
+    const fourV = 4*v;
+    const r = Math.min(255, Math.max(0, Math.floor(255 * Math.min(fourV - 1.5, -fourV + 4.5))));
+    const g = Math.min(255, Math.max(0, Math.floor(255 * Math.min(fourV - 0.5, -fourV + 3.5))));
+    const b = Math.min(255, Math.max(0, Math.floor(255 * Math.min(fourV + 0.5, -fourV + 2.5))));
+    return [r,g,b];
+  }
+  function drawHeatmap() {
+    if (!loadedImage) { alert('请先加载图片'); return; }
+    if (points.length === 0) { alert('请先加载 Excel 数据（包含 X, Y, vector 列）'); return; }
+
+    drawImage();
+    const w = imgCanvas.width, h = imgCanvas.height;
+    const ctx = overlayCanvas.getContext('2d');
+    ctx.clearRect(0,0,w,h);
+
+    // create raw heatmap matrix
+    const heat = new Float32Array(w*h);
+    let vmin = Infinity, vmax = -Infinity;
+    for (const p of points){
+      const x = Math.round(p.x);
+      const y = Math.round(p.y);
+      if (x >=0 && x < w && y >=0 && y < h){
+        const idx = y*w + x;
+        heat[idx] = (heat[idx] || 0) + p.v; // accumulate
+        vmin = Math.min(vmin, heat[idx]);
+        vmax = Math.max(vmax, heat[idx]);
+      }
+    }
+
+    const radius = parseInt(kernelRadiusInput.value) || 20;
+    const sigma = Math.max(1, radius/3);
+    const {kernel, size} = generateGaussianKernel(radius, sigma);
+    const blurred = convolveFloat32(heat, w, h, kernel, size);
+
+    // normalize blurred to [0,1]
+    let minB = Infinity, maxB = -Infinity;
+    for (let i=0;i<blurred.length;i++){ if (blurred[i] < minB) minB = blurred[i]; if (blurred[i] > maxB) maxB = blurred[i]; }
+    const range = (maxB - minB) || 1;
+
+    // create image data
+    const id = ctx.createImageData(w,h);
+    for (let y=0;y<h;y++){
+      for (let x=0;x<w;x++){
+        const i = y*w + x;
+        const norm = (blurred[i] - minB) / range; // 0..1
+        if (norm <= 0) {
+          id.data[i*4 + 3] = 0; // fully transparent
+        } else {
+          const [r,g,b] = plasmaColor(norm);
+          id.data[i*4 + 0] = r;
+          id.data[i*4 + 1] = g;
+          id.data[i*4 + 2] = b;
+          id.data[i*4 + 3] = Math.floor(255 * parseFloat(alphaInput.value));
+        }
+      }
+    }
+
+    ctx.putImageData(id, 0, 0);
+
+    // draw scatter points optionally on top
+    const psize = parseInt(pointSizeInput.value) || 6;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of points){
+      const x = p.x, y = p.y;
+      if (x>=0 && x<w && y>=0 && y<h){
+        const valNorm = (p.v - vmin) / ((vmax - vmin) || 1);
+        const [r,g,b] = jetColor(valNorm);
+        ctx.fillStyle = `rgba(${r},${g},${b},0.9)`;
+        ctx.beginPath();
+        ctx.arc(x, y, psize, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  drawBtn.addEventListener('click', () => {
+    drawHeatmap();
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    if (!loadedImage) return alert('请先加载图片并生成热图');
+    // merge image + overlay into one canvas for download
+    const w = imgCanvas.width, h = imgCanvas.height;
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(imgCanvas,0,0);
+    tctx.drawImage(overlayCanvas,0,0);
+    const url = tmp.toDataURL('image/png');
+    const a = document.createElement('a'); a.href = url; a.download = 'heatmap.png'; a.click();
+  });
+
+  // initial helper: create a small placeholder image if none is loaded
+  window.addEventListener('load', () => {
+    const place = new Image();
+    place.onload = () => { loadedImage = place; setupCanvas(place.width, place.height); drawImage(); };
+    // 640x360 gray placeholder
+    const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360; const c = canvas.getContext('2d'); c.fillStyle='#222'; c.fillRect(0,0,canvas.width,canvas.height); c.fillStyle='#999'; c.font='20px sans-serif'; c.fillText('请加载图片和 Excel 数据',20,30);
+    place.src = canvas.toDataURL();
+  });
+  </script>
+</body>
+</html>

@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Excel表格 - 视频点追踪实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/VideoRecognition/ProcessedVideo.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <!-- ✅ 新增：Whammy.js 视频编码库 -->
+  <script src="https://cdn.jsdelivr.net/gh/antimatter15/whammy/whammy.js"></script>
+  <style>
+    body { font-family: Arial; }
+    #canvas { border:1px solid black; cursor:crosshair; display:none; margin-top:15px; }
+    #controls { margin-top:10px; display:none; }
+    #progressContainer { margin-top:10px; display:none; }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+    
+   <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>Excel表格 - 视频点追踪</h2>
+      
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择视频文件或拖拽文件到此处</p>
+          <p class="file-info">支持MP4、AVI、MOV等格式</p>
+          <input type="file" id="fileInput" accept="video/*" style="display: none;">
+        </div>
+        <button class="upload-btn" id="selectFileBtn">选择视频文件</button>
+      </div>
+      
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+      
+      <video id="video" style="display:none"></video>
+      <canvas id="canvas"></canvas>
+      <div id="controls">
+        <button id="setPoint">框选标记点</button>
+        <button id="startTrack">开始追踪并导出处理后视频</button>
+      </div>
+      <div id="progressContainer">
+        <progress id="progressBar" value="0" max="1" style="width:400px;"></progress>
+        <span id="progressText">0%</span>
+      </div>
+    </section>
+  </main>
+  
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+
+
+//--------------------------------------------------------------------------
+
+  const uploadArea = document.getElementById('uploadArea');
+  const fileInput = document.getElementById('fileInput');
+  const selectFileBtn = document.getElementById('selectFileBtn');
+  const uploadStatus = document.getElementById('uploadStatus');
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+
+  const controls = document.getElementById("controls");
+  const progressContainer = document.getElementById("progressContainer");
+  const progressBar = document.getElementById("progressBar");
+  const progressText = document.getElementById("progressText");
+
+  const setPointBtn = document.getElementById("setPoint");
+  const startTrackBtn = document.getElementById("startTrack");
+  const standardBtn = document.createElement("button");
+  standardBtn.id = "setStandard";
+  standardBtn.textContent = "框选标准点";
+  controls.insertBefore(standardBtn, setPointBtn);
+
+  let uploadedVideo = null;
+  let standardPoint = null;
+  let trackingPoints = [];
+  let marking = false, selectingStandard = false;
+  let startX, startY, rect;
+  let fps = 30;
+  step = 1 / fps;
+  frameIndex = 0;
+  let recordedFrames = []; // ✅ 新增：帧缓存
+
+      function showStatus(message, status) {
+        uploadStatus.innerHTML = `<p class="${status}">${message}</p>`;
+        uploadStatus.className = 'upload-status ' + status;
+      }
+
+      selectFileBtn.addEventListener('click', () => fileInput.click());
+      uploadArea.addEventListener('click', () => fileInput.click());
+
+      uploadArea.addEventListener('dragover', e => {
+        e.preventDefault(); 
+        uploadArea.classList.add('drag-over');
+      });
+      
+      uploadArea.addEventListener('dragleave', () => {
+        uploadArea.classList.remove('drag-over');
+      });
+
+      uploadArea.addEventListener('drop', e => {
+        e.preventDefault(); 
+        uploadArea.classList.remove('drag-over');
+        if (e.dataTransfer.files.length > 0) {
+          const file = e.dataTransfer.files[0];
+          if (file.type.startsWith('video/')) handleFileUpload(file);
+          else showStatus('请选择视频文件！', 'error');
+        }
+      });
+
+      fileInput.addEventListener('change', e => {
+        if (e.target.files.length > 0) {
+          handleFileUpload(e.target.files[0]);
+        }
+      });
+
+      async function handleFileUpload(file) {
+        if (!file.type.startsWith('video/')) {
+          showStatus('请选择视频文件！', 'error'); return;
+        }
+        if (file.size > 200 * 1024 * 1024) {
+          showStatus('文件过大，请选择小于200MB的视频！', 'error'); return;
+        }
+        uploadedVideo = file;
+        showStatus(`文件名: ${file.name}<br>大小: ${(file.size/1024/1024).toFixed(2)} MB`, 'info');
+        setPoint.disabled = false;
+        startTrack.disabled = false;
+        await extractFrames(file);
+      }
+
+  async function extractFrames(file){
+
+    video.src = URL.createObjectURL(file);
+    video.load();
+
+    video.onloadedmetadata = ()=>{
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      fps = 30; 
+      step = 1 / fps;
+      video.currentTime = 0;
+      canvas.style.display="block";
+      controls.style.display="block";
+      progressContainer.style.display="block";
+    };
+    video.onseeked = ()=>ctx.drawImage(video,0,0,canvas.width,canvas.height);
+  }
+
+  standardBtn.onclick = ()=>{
+    selectingStandard = true;
+    marking = false;
+    alert("请框选标准点区域");
+  };
+
+  setPointBtn.onclick = ()=>{
+    if (!standardPoint){
+      alert("请先框选标准点！");
+      return;
+    }
+    marking = true;
+    selectingStandard = false;
+  };
+
+  canvas.addEventListener("mousedown", e=>{
+    if(!marking && !selectingStandard) return;
+    startX = e.offsetX;
+    startY = e.offsetY; 
+    rect=null;
+    canvas.onmousemove = ev=>{
+      const x = ev.offsetX;
+      const y=ev.offsetY;
+      rect = {
+        x:Math.min(startX,x), 
+        y:Math.min(startY,y), 
+        w:Math.abs(x-startX), 
+        h:Math.abs(y-startY)
+      };
+
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      ctx.strokeStyle = selectingStandard ? "orange" : "blue";
+      ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+    };
+  });
+
+  canvas.addEventListener("mouseup", e=>{
+    if(!marking && !selectingStandard) return;
+    canvas.onmousemove=null;
+
+    if(!rect || rect.w<5 || rect.h<5){ 
+      marking=false; 
+      selectingStandard=false; 
+      return; 
+    }
+    
+    const imgData = ctx.getImageData(rect.x,rect.y,rect.w,rect.h);
+    const gray = calcGray(imgData);
+    const size = Math.round((rect.w + rect.h)/2);
+
+    if(selectingStandard){
+      standardPoint = {roi:{...rect}, gray, size};
+      ctx.strokeStyle="orange"; ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+      ctx.fillStyle="orange"; ctx.fillText("标准点",rect.x+5,rect.y+15);
+      selectingStandard=false;
+      alert(`✅ 标准点灰度=${gray.toFixed(2)}, 尺寸=${size}px`);
+    } 
+    else if(marking){
+      const id = prompt("输入该点ID:");
+      if(id){
+        ctx.strokeStyle="red"; ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+        ctx.fillStyle="red"; ctx.fillText(id,rect.x+5,rect.y+15);
+        trackingPoints.push({id,roi:{...rect},template:imgData,gray,size});
+      }
+      marking=false;
+    }
+  });
+
+  startTrackBtn.onclick=()=>{
+    if(trackingPoints.length===0){
+       alert("请先框选至少一个标记点！"); 
+       return; 
+    }
+
+    frameIndex=0; 
+    recordedFrames=[]; 
+    progressBar.value=0; 
+    progressText.textContent="0%";
+    video.currentTime=0; 
+
+    video.onseeked=processFrame;
+  };
+
+  function processFrame(){
+    ctx.drawImage(video,0,0,canvas.width,canvas.height);
+    const frame = ctx.getImageData(0,0,canvas.width,canvas.height);
+
+    trackingPoints.forEach(pt=>{
+      let {x,y} = matchTemplate(frame, pt);
+
+      const gray = calcGray(ctx.getImageData(x-pt.roi.w/2,y-pt.roi.h/2,pt.roi.w,pt.roi.h));
+      const size = (pt.roi.w + pt.roi.h)/2;
+      const grayRatio = gray / standardPoint.gray;
+      const sizeRatio = size / standardPoint.size;
+
+      ctx.strokeStyle="lime"; 
+      ctx.beginPath(); 
+      ctx.arc(x,y,5,0,2*Math.PI); 
+      ctx.stroke();
+      ctx.fillStyle="red"; 
+      ctx.fillText(`${pt.id}`,x+4,y+4);
+      pt.roi={x: x - pt.roi.w / 2, y: y - pt.roi.h / 2, w: pt.roi.w, h : pt.roi.h };
+    });
+
+    // ✅ 每帧保存图像数据
+    recordedFrames.push(canvas.toDataURL("image/jpeg", 0.92)); 
+
+    frameIndex++;
+
+    progressBar.value = video.currentTime / video.duration;
+    progressText.textContent = Math.round(progressBar.value*100)+"%";
+
+    if(video.currentTime < video.duration){
+      video.currentTime = Math.min(video.currentTime+step, video.duration);
+    }else{
+      saveProcessedVideo(); // ✅ 改为保存视频
+      progressBar.value=1; progressText.textContent="100%";
+      alert("✅ 追踪完成并已生成处理后视频！");
+    }
+  }
+//-------------模板匹配函数----------------
+
+  function matchTemplate(frame, pt){
+    const {x,y,w,h} = pt.roi;
+    let bestX = x+w/2;
+    let bestY = y+h/2;
+
+    let maxScore=-Infinity;
+    const searchSize=20;
+
+    for(let dy=-searchSize;dy<=searchSize;dy++){
+      for(let dx=-searchSize;dx<=searchSize;dx++){
+        let sx=Math.round(x+dx);
+        let sy=Math.round(y+dy);
+
+        if(sx<0||sy<0||sx+w>=frame.width||sy+h>=frame.height) continue;
+
+        let patch=ctx.getImageData(sx,sy,w,h);
+        let score=normCorr(patch.data, pt.template.data);
+
+        if(score>maxScore){ 
+          maxScore=score; 
+          bestX=sx+w/2; 
+          bestY=sy+h/2; 
+        }
+      }
+    }
+    return {x:bestX,y:bestY};
+  }
+
+  function calcGray(imgData){
+    let sum=0,count=0;
+    for(let i=0;i<imgData.data.length;i += 4){
+      const gray=(imgData.data[i]+imgData.data[i+1]+imgData.data[i+2])/3;
+      sum+=gray; 
+      count++;
+    }
+    return sum/count;
+  }
+
+  function normCorr(a,b){
+    let meanA=0,meanB=0;
+    for(let i=0;i<a.length;i+=4){ meanA += a[i]; meanB += b[i]; }
+    meanA/=a.length/4; meanB/=b.length/4;
+
+    let num=0,denA=0,denB=0;
+    for(let i=0;i<a.length;i+=4){
+      let da=a[i] - meanA;
+      let db=b[i]-meanB;
+      num +=da * db; 
+      denA +=da * da; 
+      denB +=db * db;
+    }
+    return num/Math.sqrt(denA*denB+1e-6);
+  }
+
+  // ✅ 新增：生成处理后视频函数
+  function saveProcessedVideo() {
+    const encoder = new Whammy.Video(30);
+
+    recordedFrames.forEach(frame => {
+        // 去掉 data:image/jpeg;base64,
+        const clean = frame.replace(/^data:image\/jpeg;base64,/, "");
+        encoder.add(clean);
+    });
+
+    const output = encoder.compile();
+    const url = URL.createObjectURL(output);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tracking_result.webm";
+    link.click();
+}
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AnalyzeIDData — Web版（完整版）</title>
+  <!-- 第三方库（CDN）：SheetJS 用于读取 Excel，Chart.js 用于绘图 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root{--bg:#f6f7fb;--card:#ffffff;--muted:#6b7280}
+    body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial; background:var(--bg); margin:0;padding:20px;color:#111}
+    .container{max-width:1100px;margin:0 auto}
+    h1{font-size:20px;margin:0 0 12px}
+    .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .card{background:var(--card);border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(20,20,40,0.06);margin-top:12px}
+    label{font-size:13px;color:var(--muted)}
+    input[type=file]{display:block}
+    select,input[type=number]{padding:6px 8px;border-radius:6px;border:1px solid #e6e9ef}
+    button{padding:8px 12px;border-radius:8px;border:0;background:#1f6feb;color:white;cursor:pointer}
+    button.secondary{background:#10b981}
+    .status{font-size:13px;color:#374151;margin-top:8px}
+    .charts{display:grid;grid-template-columns:1fr;gap:14px;margin-top:12px}
+    .chart-wrap{padding:12px;border-radius:8px;background:#fff}
+    .controls{display:flex;gap:8px;align-items:center}
+    .id-list{max-height:160px;overflow:auto;padding:8px;border:1px dashed #e6e9ef;border-radius:8px}
+    .small{font-size:12px;color:var(--muted)}
+    .download-link{display:inline-block;margin-left:8px;font-size:13px}
+    @media(min-width:900px){ .charts{grid-template-columns:1fr 1fr} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>AnalyzeIDData — Web 完整版（接近 MATLAB）</h1>
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <label>上传 Excel 文件（.xlsx，需包含列：ID, X, Y, Time）</label>
+          <input id="fileInput" type="file" accept=".xlsx,.xls" />
+          <div class="small">支持多 sheet；默认读取第一个 sheet。Time 列应为数值或可解析为数字的时间戳/帧编号。</div>
+        </div>
+        <div style="width:220px">
+          <label>选择 ID（或输入最大 ID）</label>
+          <div class="row" style="margin-top:6px">
+            <select id="idSelect"></select>
+            <input id="maxIdInput" type="number" placeholder="最大 ID（选填）" style="width:110px" />
+          </div>
+          <div class="small">若填写最大 ID，会分析所有 <= 该值 的 ID；否则选择单个 ID。</div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div class="controls">
+          <button id="processBtn">开始分析</button>
+          <button id="exportFreqBtn" class="secondary">下载频率 CSV</button>
+        </div>
+        <div class="status" id="status">等待上传文件…</div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <div style="display:flex;gap:12px;align-items:center;justify-content:space-between">
+          <div><strong>可用 ID</strong></div>
+          <div class="small">点击 ID 可从下拉框选择</div>
+        </div>
+        <div id="idList" class="id-list"></div>
+      </div>
+
+    </div>
+
+    <div id="results" class="charts"></div>
+  </div>
+
+<script>
+/* ================= 工具函数 ================= */
+function showStatus(txt){ document.getElementById('status').textContent = txt }
+
+/* 读取 Excel */
+function parseExcel(file, cb){
+  const reader = new FileReader();
+  reader.onload = e=>{
+    const workbook = XLSX.read(new Uint8Array(e.target.result), {type:'array'});
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(sheet, {raw:true});
+    cb(null, json);
+  };
+  reader.onerror = err=>cb(err);
+  reader.readAsArrayBuffer(file);
+}
+
+/* ================= 核心计算：基于 Δtime 和 ΔX/ΔY ================= */
+/*
+  对于每一帧：
+    freq = (Δsignal / Δt)
+  注意：这里只是极简版，不做滤波、不做峰值检测，仅作为“频率类指标”
+*/
+function computeSimpleFreq(timeArr, sigArr){
+  const f = [];
+  for(let i=1;i<timeArr.length;i++){
+    const dt = timeArr[i] - timeArr[i-1];
+    const ds = sigArr[i] - sigArr[i-1];
+    if(dt>0){
+      f.push(Math.abs(ds / dt)); // 取绝对值避免方向影响
+    }
+  }
+  if(f.length===0) return 0;
+  return f.reduce((a,b)=>a+b,0) / f.length;
+}
+
+/* ================== 主逻辑 ================== */
+let globalData = null;
+
+document.getElementById('fileInput').addEventListener('change', (ev)=>{
+  const f = ev.target.files[0];
+  if(!f) return;
+
+  showStatus("读取 Excel…");
+  parseExcel(f, (err, rows)=>{
+    if(err){ showStatus("读取失败"); return; }
+    globalData = rows;
+
+    // 自动识别列名
+    const keys = Object.keys(rows[0]);
+    const norm = {}; keys.forEach(k=>norm[k.toLowerCase()] = k);
+
+    if(!norm['id'] || !norm['time'] || !norm['x'] || !norm['y']){
+      showStatus("缺少 ID / Time / X / Y 列");
+      return;
+    }
+
+    // 填充 ID 下拉框
+    const idSet = [...new Set(rows.map(r=>Number(r[norm['id']])))]
+      .sort((a,b)=>a-b);
+
+    const sel = document.getElementById('idSelect');
+    sel.innerHTML = "";
+    const list = document.getElementById('idList');
+    list.innerHTML = "";
+
+    idSet.forEach(id=>{
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = id;
+      sel.appendChild(opt);
+
+      const div = document.createElement('div');
+      div.textContent = id;
+      div.style.cursor = "pointer";
+      div.onclick = ()=> sel.value = id;
+      list.appendChild(div);
+    });
+
+    showStatus("文件读取成功，选择 ID 后开始分析");
+  });
+});
+
+/* 处理按钮 */
+document.getElementById('processBtn').addEventListener('click', ()=>{
+  if(!globalData){ showStatus("请先上传 Excel"); return; }
+
+  const keys = Object.keys(globalData[0]);
+  const norm = {}; keys.forEach(k=>norm[k.toLowerCase()] = k);
+
+  const sel = document.getElementById('idSelect');
+  const id = Number(sel.value);
+
+  const rows = globalData.filter(r=>Number(r[norm['id']]) === id);
+  if(rows.length===0){ showStatus("无此 ID 数据"); return; }
+
+  showStatus("计算中…");
+
+  // 获取 time, X, Y
+  let timeArr = rows.map(r=>Number(r[norm['time']]));
+  let xArr    = rows.map(r=>Number(r[norm['x']]));
+  let yArr    = rows.map(r=>Number(r[norm['y']]));
+
+  // 按时间排序
+  const idx = timeArr.map((v,i)=>[v,i]).sort((a,b)=>a[0]-b[0]).map(p=>p[1]);
+  timeArr = idx.map(i=>timeArr[i]);
+  xArr    = idx.map(i=>xArr[i]);
+  yArr    = idx.map(i=>yArr[i]);
+
+  // 计算 X / Y 的“平均频率”
+  const meanFreqX = computeSimpleFreq(timeArr, xArr);
+  const meanFreqY = computeSimpleFreq(timeArr, yArr);
+
+  // 清空图表
+  const results = document.getElementById('results');
+  results.innerHTML = "";
+
+  // 创建图表容器
+  const wrap = document.createElement('div');
+  wrap.className = "chart-wrap card";
+  wrap.innerHTML = `<strong>ID ${id} X 和 Y 平均频率</strong>`;
+  results.appendChild(wrap);
+
+  const canvas = document.createElement('canvas');
+  wrap.appendChild(canvas);
+
+  // 绘制柱状图
+  new Chart(canvas.getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: ['X 平均频率', 'Y 平均频率'],
+      datasets: [{
+        label: 'Freq (单位：Δsignal/Δt)',
+        data: [meanFreqX, meanFreqY]
+      }]
+    },
+    options: {
+      scales: {
+        y: { beginAtZero: true }
+      }
+    }
+  });
+
+  showStatus("完成");
+});
+</script>
+
+
+</body>
+</html>

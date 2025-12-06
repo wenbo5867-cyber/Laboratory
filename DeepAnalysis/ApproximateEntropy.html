@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>Approximate Entropy</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: Arial; margin: 20px; }
+input, select, button { margin: 5px; padding: 6px; }
+pre { background:#f7f7f7; padding:10px; max-height:240px; overflow:auto; }
+</style>
+</head>
+<body>
+<h2>Approximate Entropy</h2>
+
+<label>m：<input id="m" type="number" value="2" style="width:80px"></label>
+<label>tau：<input id="tau" type="number" value="15" style="width:80px"></label>
+<label>r_ratio：<input id="r_ratio" type="number" value="0.2" step="0.01" style="width:80px"></label>
+<br>
+<label>信号类型：
+  <select id="signalType">
+    <option value="X">X</option>
+    <option value="Y">Y</option>
+    <option value="speed">speed</option>
+  </select>
+</label>
+<label>低通滤波：
+  <select id="applyFilter"><option value="true">开启</option><option value="false">关闭</option></select>
+</label>
+<br>
+<label>fs：<input id="fs" type="number" value="60" style="width:80px"></label>
+<label>fc：<input id="fc" type="number" value="5" style="width:80px"></label>
+<br><br>
+
+<input type="file" id="fileInput" accept=".xlsx,.xls">
+<button id="runBtn">运行</button>
+
+<hr>
+<h3>结果：</h3>
+<pre id="output">（等待运行）</pre>
+
+<canvas id="barChart" width="900" height="300"></canvas>
+<button id="downloadCsv">下载 CSV 结果</button>
+
+<script>
+/* ----------------- 辅助：列名映射（大小写无关） ----------------- */
+function buildHeaderMap(objArray) {
+  if (!objArray || objArray.length === 0) return {};
+  const keys = Object.keys(objArray[0]);
+  const map = {};
+  for (let k of keys) map[k.toLowerCase()] = k; // lower -> original
+  return map;
+}
+
+/* ----------------- 运行入口 ----------------- */
+document.getElementById('runBtn').addEventListener('click', () => {
+  const file = document.getElementById('fileInput').files[0];
+  if (!file) { alert('请选择 Excel 文件'); return; }
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const data = new Uint8Array(e.target.result);
+    const wb = XLSX.read(data, {type:'array'});
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const raw = XLSX.utils.sheet_to_json(sheet, {defval: null});
+    runPipeline(raw);
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+/* ----------------- 主流程（保留 MATLAB 架构） ----------------- */
+function runPipeline(table) {
+  const m = parseInt(document.getElementById('m').value, 10);
+  const tau = parseInt(document.getElementById('tau').value, 10);
+  const r_ratio = parseFloat(document.getElementById('r_ratio').value);
+  const signalType = document.getElementById('signalType').value;
+  const applyFilter = document.getElementById('applyFilter').value === 'true';
+  const fs = parseFloat(document.getElementById('fs').value);
+  const fc = parseFloat(document.getElementById('fc').value);
+
+  if (!table || table.length===0) { alert('表格为空'); return; }
+
+  // 列名映射（大小写不敏感）
+  const headerMap = buildHeaderMap(table);
+  const idKey = headerMap['id'];
+  const xKey  = headerMap['x'];
+  const yKey  = headerMap['y'];
+  const frameKey = headerMap['frame'];
+  const timeKey  = headerMap['time'];
+
+  if (!idKey || !xKey || !yKey) { alert('表格必须包含 ID, X, Y 三列（不区分大小写）'); return; }
+
+  // 取所有 ID（保留原顺序的 unique）
+  const idSet = new Set(table.map(r => r[idKey]));
+  const IDs = Array.from(idSet);
+
+  const results = [];
+
+  for (let id of IDs) {
+    // subtable
+    let sub = table.filter(r => r[idKey] === id);
+
+    // 排序（若存在 time/frame）
+    if (timeKey) sub.sort((a,b)=> (a[timeKey]||0) - (b[timeKey]||0));
+    else if (frameKey) sub.sort((a,b)=> (a[frameKey]||0) - (b[frameKey]||0));
+
+    // 提取序列（注意 null/undefined）
+    let seq = [];
+    if (signalType === 'X') seq = sub.map(r => r[xKey]).filter(v => isFinite(v));
+    else if (signalType === 'Y') seq = sub.map(r => r[yKey]).filter(v => isFinite(v));
+    else {
+      // speed
+      for (let i=1;i<sub.length;i++){
+        const x1 = sub[i-1][xKey], y1 = sub[i-1][yKey];
+        const x2 = sub[i][xKey],   y2 = sub[i][yKey];
+        if (isFinite(x1) && isFinite(y1) && isFinite(x2) && isFinite(y2)) {
+          seq.push(Math.hypot(x2-x1, y2-y1));
+        }
+      }
+    }
+
+    // 可选低通滤波（一阶近似, 保持和上版一致；如需 filtfilt 可后续加）
+    if (applyFilter && seq.length > 5) seq = lowpassFilter(seq, fc, fs);
+
+    const N = seq.length;
+    if (N < (m+1)*tau + 1) {
+      results.push({ID: id, ApproxEntropy: null});
+      continue;
+    }
+
+    // 计算样本标准差（与 MATLAB std 行为更接近，使用 N-1）
+    const meanVal = seq.reduce((a,b)=>a+b,0) / N;
+    let ss = 0;
+    for (let v of seq) ss += (v - meanVal)*(v - meanVal);
+    const variance = (N > 1) ? (ss / (N - 1)) : 0;
+    const stdVal = Math.sqrt(Math.max(0, variance));
+    const r = r_ratio * stdVal;
+
+    // 计算近似熵（subfunction）
+    let ae;
+    try { ae = approximate_entropy(seq, m, r, tau); }
+    catch (err) { console.warn('calculate error id=', id, err); ae = null; }
+
+    results.push({ID: id, ApproxEntropy: ae});
+  }
+
+  // 显示与绘图
+  document.getElementById('output').textContent = JSON.stringify(results, null, 2);
+  drawChart(results);
+}
+
+/* ----------------- approximate_entropy (严格对齐 MATLAB) ----------------- */
+function approximate_entropy(data, m, r, tau) {
+  const N = data.length;
+  const Nm = N - (m - 1)*tau;
+  const Nm1 = N - m*tau;
+
+  // 构造 Xm (Nm x m) 和 Xm1 (Nm1 x m+1)
+  function build(dim) {
+    const rows = [];
+    const maxStart = N - (dim - 1)*tau; // MATLAB: Nm etc.
+    for (let i = 0; i < maxStart; i++) {
+      const row = [];
+      for (let j = 0; j < dim; j++) row.push(data[i + j*tau]);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  const Xm = build(m);      // length = Nm
+  const Xm1 = build(m+1);   // length = Nm1
+
+  // 计算 Cm 向量（每行 i： Cm(i) = sum_j [ max(|Xi - Xj|) <= r ] / Nm）
+  function computeC(X, denom) {
+    const out = new Array(X.length);
+    for (let i = 0; i < X.length; i++) {
+      let cnt = 0;
+      const xi = X[i];
+      for (let j = 0; j < X.length; j++) {
+        // Chebyshev distance (max absolute difference across components)
+        let d = 0;
+        const xj = X[j];
+        for (let k = 0; k < xi.length; k++) {
+          const diff = Math.abs(xi[k] - xj[k]);
+          if (diff > d) d = diff;
+        }
+        if (d <= r) cnt++;
+      }
+      out[i] = cnt / denom; // denom should be X.length (Nm or Nm1)
+    }
+    return out;
+  }
+
+  const Cm = computeC(Xm, Xm.length);     // divide by Nm
+  const Cm1 = computeC(Xm1, Xm1.length);  // divide by Nm1
+
+  // 防止 log(0)
+  const eps = 1e-12;
+  const phi_m = Cm.reduce((s,v)=> s + Math.log(Math.max(v, eps)), 0) / Cm.length;
+  const phi_m1 = Cm1.reduce((s,v)=> s + Math.log(Math.max(v, eps)), 0) / Cm1.length;
+
+  return phi_m - phi_m1;
+}
+
+/* ----------------- 简单一阶低通（保持之前行为） ----------------- */
+function lowpassFilter(data, fc, fs) {
+  // 一阶 RC 近似（前向滤波），与 MATLAB Butterworth/filtfilt 不同但保守可用
+  const RC = 1 / (2 * Math.PI * fc);
+  const dt = 1 / fs;
+  const alpha = dt / (RC + dt);
+  const y = new Array(data.length);
+  y[0] = data[0];
+  for (let i = 1; i < data.length; i++) y[i] = y[i-1] + alpha * (data[i] - y[i-1]);
+  return y;
+}
+
+/* ----------------- 绘图与导出 ----------------- */
+let chart;
+function drawChart(results) {
+  const ctx = document.getElementById('barChart');
+  const labels = results.map(r=>String(r.ID));
+  const data = results.map(r => (r.ApproxEntropy === null ? NaN : r.ApproxEntropy));
+  if (chart) chart.destroy();
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ label:'Approximate Entropy', data }]
+    },
+    options: {
+      scales: { y: { beginAtZero: true } }
+    }
+  });
+}
+
+/* ----------------- 导出 CSV ----------------- */
+document.getElementById('downloadCsv').addEventListener('click', () => {
+  const txt = document.getElementById('output').textContent;
+  if (!txt) { alert('无结果'); return; }
+  const arr = JSON.parse(txt);
+  let csv = 'ID,ApproxEntropy\n' + arr.map(r => `${r.ID},${r.ApproxEntropy===null?'':r.ApproxEntropy}`).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'ApproxEntropy.csv'; a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>

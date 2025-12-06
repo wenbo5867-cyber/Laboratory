@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AnalyzeIDData — Web版（完整版）</title>
+  <!-- 第三方库（CDN）：SheetJS 用于读取 Excel，Chart.js 用于绘图 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root{--bg:#f6f7fb;--card:#ffffff;--muted:#6b7280}
+    body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial; background:var(--bg); margin:0;padding:20px;color:#111}
+    .container{max-width:1100px;margin:0 auto}
+    h1{font-size:20px;margin:0 0 12px}
+    .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .card{background:var(--card);border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(20,20,40,0.06);margin-top:12px}
+    label{font-size:13px;color:var(--muted)}
+    input[type=file]{display:block}
+    select,input[type=number]{padding:6px 8px;border-radius:6px;border:1px solid #e6e9ef}
+    button{padding:8px 12px;border-radius:8px;border:0;background:#1f6feb;color:white;cursor:pointer}
+    button.secondary{background:#10b981}
+    .status{font-size:13px;color:#374151;margin-top:8px}
+    .charts{display:grid;grid-template-columns:1fr;gap:14px;margin-top:12px}
+    .chart-wrap{padding:12px;border-radius:8px;background:#fff}
+    .controls{display:flex;gap:8px;align-items:center}
+    .id-list{max-height:160px;overflow:auto;padding:8px;border:1px dashed #e6e9ef;border-radius:8px}
+    .small{font-size:12px;color:var(--muted)}
+    .download-link{display:inline-block;margin-left:8px;font-size:13px}
+    @media(min-width:900px){ .charts{grid-template-columns:1fr 1fr} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>AnalyzeIDData — Web 完整版（接近 MATLAB）</h1>
+    <div class="card">
+      <div class="row">
+        <div style="flex:1">
+          <label>上传 Excel 文件（.xlsx，需包含列：ID, X, Y, Time）</label>
+          <input id="fileInput" type="file" accept=".xlsx,.xls" />
+          <div class="small">支持多 sheet；默认读取第一个 sheet。Time 列应为数值或可解析为数字的时间戳/帧编号。</div>
+        </div>
+        <div style="width:220px">
+          <label>选择 ID（或输入最大 ID）</label>
+          <div class="row" style="margin-top:6px">
+            <select id="idSelect"></select>
+            <input id="maxIdInput" type="number" placeholder="最大 ID（选填）" style="width:110px" />
+          </div>
+          <div class="small">若填写最大 ID，会分析所有 <= 该值 的 ID；否则选择单个 ID。</div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div class="controls">
+          <button id="processBtn">开始分析</button>
+          <button id="exportFreqBtn" class="secondary">下载频率 CSV</button>
+        </div>
+        <div class="status" id="status">等待上传文件…</div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <div style="display:flex;gap:12px;align-items:center;justify-content:space-between">
+          <div><strong>可用 ID</strong></div>
+          <div class="small">点击 ID 可从下拉框选择</div>
+        </div>
+        <div id="idList" class="id-list"></div>
+      </div>
+
+    </div>
+
+    <div id="results" class="charts"></div>
+  </div>
+
+  <script>
+  // ========= 实用函数 =========
+  function showStatus(txt){ document.getElementById('status').textContent = txt }
+
+  // 线性插值（与 MATLAB interp1 线性模式类似）
+  function interp1_linear(xIn, yIn, xOut){
+    // assume xIn ascending
+    const yOut = new Float64Array(xOut.length);
+    for(let i=0;i<xOut.length;i++){
+      const x = xOut[i];
+      if(x <= xIn[0]){ yOut[i] = yIn[0]; continue }
+      if(x >= xIn[xIn.length-1]){ yOut[i] = yIn[yIn.length-1]; continue }
+      // find interval
+      let j = 0;
+      while(!(xIn[j] <= x && x <= xIn[j+1])) j++;
+      const t = (x - xIn[j]) / (xIn[j+1] - xIn[j]);
+      yOut[i] = yIn[j] + t*(yIn[j+1] - yIn[j]);
+    }
+    return Array.from(yOut);
+  }
+
+  // 简单 filtfilt：实现双向移动平均（零相位）
+  function movingAvg(data, windowSize){
+    const b = Array(windowSize).fill(1/windowSize);
+    const N = data.length;
+    const out = new Array(N).fill(0);
+    // forward
+    for(let i=0;i<N;i++){
+      let sum=0; let count=0;
+      for(let k=0;k<windowSize;k++){
+        const idx = i-k;
+        if(idx<0) break; sum += data[idx]; count++;
+      }
+      out[i] = sum/count;
+    }
+    // backward
+    const out2 = new Array(N).fill(0);
+    for(let i=N-1;i>=0;i--){
+      let sum=0; let count=0;
+      for(let k=0;k<windowSize;k++){
+        const idx = i+k; if(idx>=N) break; sum += out[idx]; count++; }
+      out2[i] = sum/count;
+    }
+    return out2;
+  }
+
+  // findpeaks 简化实现：返回 peak values 和 locations (indices)
+  function findPeaks(vec, minProminence=0){
+    const N = vec.length; const peaks=[]; const locs=[];
+    for(let i=1;i<N-1;i++){
+      if(vec[i] > vec[i-1] && vec[i] > vec[i+1]){
+        // compute prominence: compare to highest minima on both sides until higher peak found
+        let leftMin = vec[i];
+        for(let L=i;L>=0;L--){ if(vec[L] > vec[i]) break; leftMin = Math.min(leftMin, vec[L]); }
+        let rightMin = vec[i];
+        for(let R=i;R<N;R++){ if(vec[R] > vec[i]) break; rightMin = Math.min(rightMin, vec[R]); }
+        const prom = vec[i] - Math.max(leftMin, rightMin);
+        if(prom >= minProminence){ peaks.push(vec[i]); locs.push(i); }
+      }
+    }
+    return {peaks, locs};
+  }
+
+  // 读取 Excel（SheetJS）并返回行对象数组
+  function parseExcel(file, cb){
+    const reader = new FileReader();
+    reader.onload = function(e){
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, {type:'array'});
+      const sheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[sheetName];
+      const json = XLSX.utils.sheet_to_json(worksheet, {raw:true});
+      cb(null, json);
+    };
+    reader.onerror = function(err){ cb(err); };
+    reader.readAsArrayBuffer(file);
+  }
+
+  // 将数组按 numeric key 排序并返回 Float64Array
+  function toNumberArray(arr){ return arr.map(v=>Number(v)); }
+
+  // 计算瞬时频率函数（与 MATLAB 版本逻辑对应）
+  function calcInstantFreq(locsPeaks, locsTroughs, Fs, timeArr){
+    const freq = []; const timePts = [];
+    const L = Math.min(locsPeaks.length, locsTroughs.length);
+    for(let i=0;i<locsPeaks.length;i++){
+      const peakIdx = locsPeaks[i];
+      const validT = locsTroughs.filter(t=>t>peakIdx);
+      if(validT.length>0){
+        const td = (validT[0] - peakIdx)/Fs; // seconds
+        if(td>0){ freq.push(1/(2*td)); timePts.push(timeArr[peakIdx]); }
+      }
+    }
+    return {freq, timePts};
+  }
+
+  // 将频率数组导出为 CSV
+  function downloadCSV(filename, rows){
+    const csv = rows.map(r=>r.join(',')).join('\n');
+    const blob = new Blob([csv], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
+  }
+
+  // ========= 主流程与 UI 绑定 =========
+  let globalData = null; // 原始表
+  let processedFreqs = []; // 用于导出
+
+  document.getElementById('fileInput').addEventListener('change', (ev)=>{
+    const f = ev.target.files[0];
+    if(!f) return; showStatus('解析 Excel 中...');
+    parseExcel(f, (err, rows)=>{
+      if(err){ showStatus('读取失败: '+err); return; }
+      if(rows.length===0){ showStatus('表为空'); return; }
+      globalData = rows;
+      // 尝试自动识别列名（兼容大小写）
+      const keys = Object.keys(rows[0]);
+      // normalize names
+      const normMap = {}; keys.forEach(k=> normMap[k.toLowerCase()] = k);
+      const needed = ['id','x','y','time'];
+      const miss = needed.filter(k=>!normMap[k]);
+      if(miss.length>0){ showStatus('表缺少列: '+miss.join(', ')+" （列名区分大小写，请确保包含 ID,X,Y,Time）"); }
+      else{
+        showStatus('读取成功，发现列：' + keys.join(', '));
+        // 填充 ID 列
+        const idSet = Array.from(new Set(rows.map(r=>Number(r[normMap['id']])))).sort((a,b)=>a-b);
+        const sel = document.getElementById('idSelect'); sel.innerHTML = '';
+        const list = document.getElementById('idList'); list.innerHTML = '';
+        idSet.forEach(id=>{
+          const opt = document.createElement('option'); opt.value = id; opt.textContent = id; sel.appendChild(opt);
+          const d = document.createElement('div'); d.textContent = id; d.style.cursor='pointer'; d.onclick = ()=>{ sel.value = id }; list.appendChild(d);
+        });
+        showStatus('准备就绪，选择 ID 或 输入最大 ID，然后点击【开始分析】');
+      }
+    });
+  });
+
+  document.getElementById('processBtn').addEventListener('click', ()=>{
+    if(!globalData){ showStatus('请先上传 Excel'); return; }
+    showStatus('开始处理...');
+    // detect columns
+    const keys = Object.keys(globalData[0]); const normMap={}; keys.forEach(k=> normMap[k.toLowerCase()] = k);
+    const idKey = normMap['id'], xKey = normMap['x'], yKey = normMap['y'], tKey = normMap['time'];
+    if(!idKey||!xKey||!yKey||!tKey){ showStatus('列名不完整'); return; }
+
+    const sel = document.getElementById('idSelect'); const maxIdVal = Number(document.getElementById('maxIdInput').value);
+    let idSet = Array.from(new Set(globalData.map(r=>Number(r[idKey])))).sort((a,b)=>a-b);
+    let analyzeIds = [];
+    if(!isNaN(maxIdVal) && maxIdVal>0){ analyzeIds = idSet.filter(v=>v<=maxIdVal); }
+    else{ analyzeIds = [Number(sel.value)]; }
+    if(analyzeIds.length===0){ showStatus('没有要分析的 ID'); return; }
+
+    // 清空结果区
+    document.getElementById('results').innerHTML = '';
+    processedFreqs = [];
+
+    // for each ID -> process
+    (async ()=>{
+      for(const id of analyzeIds){
+        showStatus('处理 ID ' + id);
+        const rows = globalData.filter(r=>Number(r[idKey]) === id);
+        if(rows.length===0) continue;
+        // extract arrays
+        let timeArr = rows.map(r=>Number(r[tKey]));
+        let xArr = rows.map(r=>Number(r[xKey]));
+        let yArr = rows.map(r=>Number(r[yKey]));
+        // ensure time ascending and sorted
+        const idx = timeArr.map((v,i)=>[v,i]).sort((a,b)=>a[0]-b[0]).map(p=>p[1]);
+        timeArr = idx.map(i=>timeArr[i]); xArr = idx.map(i=>xArr[i]); yArr = idx.map(i=>yArr[i]);
+
+        // 时间差检查 -> 若不均匀则重采样为等间隔
+        const diffs = []; for(let i=1;i<timeArr.length;i++) diffs.push(timeArr[i]-timeArr[i-1]);
+        const meanDiff = diffs.reduce((a,b)=>a+b,0)/diffs.length;
+        const stdDiff = Math.sqrt(diffs.map(d=>(d-meanDiff)*(d-meanDiff)).reduce((a,b)=>a+b,0)/(diffs.length-1)||0);
+        if(stdDiff > 1e-10 * Math.abs(meanDiff)){
+          // 重采样到与原长度相同的均匀时间向量
+          const uniformTime = [];
+          const tmin = Math.min(...timeArr), tmax = Math.max(...timeArr);
+          const L = timeArr.length;
+          for(let k=0;k<L;k++) uniformTime.push(tmin + (tmax-tmin)*k/(L-1));
+          xArr = interp1_linear(timeArr, xArr, uniformTime);
+          yArr = interp1_linear(timeArr, yArr, uniformTime);
+          timeArr = uniformTime;
+        }
+
+        // 采样率
+        const Fs = 1/((timeArr[1]-timeArr[0])||1);
+
+        // 滤波：使用移动平均（windowSize 可调整）并做零相位
+        const windowSize = 5;
+        const xFilt = movingAvg(xArr, windowSize);
+        const yFilt = movingAvg(yArr, windowSize);
+
+        // 峰和谷检测（使用 MinPeakProminence = 0.5*std）
+        const minPromX = 0.5 * (function(a){const m=a.reduce((s,v)=>s+v,0)/a.length; const sd=Math.sqrt(a.map(x=> (x-m)*(x-m)).reduce((s,v)=>s+v,0)/a.length); return sd;})(xFilt);
+        const minPromY = 0.5 * (function(a){const m=a.reduce((s,v)=>s+v,0)/a.length; const sd=Math.sqrt(a.map(x=> (x-m)*(x-m)).reduce((s,v)=>s+v,0)/a.length); return sd;})(yFilt);
+        const peaksX = findPeaks(xFilt, minPromX); const peaksY = findPeaks(yFilt, minPromY);
+        const troughsX = findPeaks(xFilt.map(v=>-v), minPromX); const troughsY = findPeaks(yFilt.map(v=>-v), minPromY);
+        const locsPeaksX = peaksX.locs; const locsPeaksY = peaksY.locs;
+        const locsTroughsX = troughsX.locs; const locsTroughsY = troughsY.locs;
+
+        // 频率计算
+        const fx = calcInstantFreq(locsPeaksX, locsTroughsX, Fs, timeArr);
+        const fy = calcInstantFreq(locsPeaksY, locsTroughsY, Fs, timeArr);
+
+        // 收集用于导出
+        processedFreqs.push({id, fx:fx.freq, fy:fy.freq, timeX:fx.timePts, timeY:fy.timePts});
+
+        // ============ 绘图 ============
+        const resultsDiv = document.getElementById('results');
+        const wrap = document.createElement('div'); wrap.className='chart-wrap card';
+        const title = document.createElement('div'); title.innerHTML = `<strong>ID ${id} 分析结果</strong>`; wrap.appendChild(title);
+
+        // waveform chart with peaks
+        const c1 = document.createElement('canvas'); c1.style.maxWidth='100%'; wrap.appendChild(c1);
+        const ctx1 = c1.getContext('2d');
+        const labels = timeArr.map(t=>t.toFixed(3));
+        const data1 = {labels, datasets:[{label:'X (filtered)',data:xFilt,pointRadius:0,fill:false},{label:'Y (filtered)',data:yFilt,pointRadius:0,fill:false}]};
+        const cfg1 = {type:'line',data:data1,options:{plugins:{legend:{position:'top'}},interaction:{mode:'index'},scales:{x:{display:true,title:{display:true,text:'Time'}},y:{display:true}}}};
+        const chart1 = new Chart(ctx1,cfg1);
+        // mark peaks as scatter
+        function markPeaks(chart, locs, vals, label){
+          chart.data.datasets.push({type:'scatter',label,label, data:locs.map(i=>({x:chart.data.labels[i], y:vals[i]})), pointRadius:4}); chart.update();
+        }
+        // create arrays for peaks values
+        const pxVals = locsPeaksX.map(i=>xFilt[i]); const pyVals = locsPeaksY.map(i=>yFilt[i]);
+        markPeaks(chart1, locsPeaksX, xFilt, 'peaks X'); markPeaks(chart1, locsPeaksY, yFilt, 'peaks Y');
+
+        // frequency bar chart
+        const c2 = document.createElement('canvas'); c2.style.height='200px'; wrap.appendChild(c2);
+        const meanFx = fx.freq.length? (fx.freq.reduce((a,b)=>a+b,0)/fx.freq.length):0;
+        const meanFy = fy.freq.length? (fy.freq.reduce((a,b)=>a+b,0)/fy.freq.length):0;
+        new Chart(c2.getContext('2d'),{type:'bar',data:{labels:['X平均','Y平均'],datasets:[{label:'平均频率 (Hz)',data:[meanFx,meanFy]}]},options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}}}});
+
+        // frequency time series chart
+        const c3 = document.createElement('canvas'); wrap.appendChild(c3);
+        const data3 = {labels: fx.timePts.map(t=>t.toFixed(3)).concat(fy.timePts.map(t=>t.toFixed(3))), datasets:[]};
+        if(fx.freq.length) data3.datasets.push({label:'freq X',data:fx.freq,pointRadius:3,showLine:true});
+        if(fy.freq.length) data3.datasets.push({label:'freq Y',data:fy.freq,pointRadius:3,showLine:true});
+        new Chart(c3.getContext('2d'),{type:'line',data:data3,options:{plugins:{legend:{position:'top'}},scales:{x:{display:false}}}});
+
+        // download buttons
+        const btnRow = document.createElement('div'); btnRow.style.marginTop='8px';
+        const dlBtn = document.createElement('button'); dlBtn.textContent='导出图像 (PNG)';
+        dlBtn.onclick = ()=>{
+          // combine charts by converting each canvas to image and zipping? 简化：导出 waveform canvas
+          const url = c1.toDataURL('image/png');
+          const a = document.createElement('a'); a.href=url; a.download = `ID_${id}_waveform.png`; a.click();
+        };
+        btnRow.appendChild(dlBtn);
+        const dlCsv = document.createElement('button'); dlCsv.textContent='导出本 ID 频率 CSV'; dlCsv.className='secondary';
+        dlCsv.style.marginLeft='8px';
+        dlCsv.onclick = ()=>{
+          const rows = [['id','axis','time','freq']];
+          fx.freq.forEach((f,i)=> rows.push([id,'X',fx.timePts[i],f]));
+          fy.freq.forEach((f,i)=> rows.push([id,'Y',fy.timePts[i],f]));
+          downloadCSV(`ID_${id}_freq.csv`, rows);
+        };
+        btnRow.appendChild(dlCsv);
+        wrap.appendChild(btnRow);
+
+        resultsDiv.appendChild(wrap);
+        // allow UI to render
+        await new Promise(r=>setTimeout(r,80));
+      }
+      showStatus('全部处理完成');
+    })();
+  });
+
+  document.getElementById('exportFreqBtn').addEventListener('click', ()=>{
+    if(processedFreqs.length===0){ showStatus('暂无频率数据可导出'); return; }
+    const rows = [['id','axis','time','freq']];
+    processedFreqs.forEach(obj=>{
+      obj.fx.forEach((f,i)=> rows.push([obj.id,'X',obj.timeX[i],f]));
+      obj.fy.forEach((f,i)=> rows.push([obj.id,'Y',obj.timeY[i],f]));
+    });
+    downloadCSV('all_ids_freq.csv', rows);
+  });
+
+  </script>
+</body>
+</html>

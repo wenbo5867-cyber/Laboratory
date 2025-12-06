@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>频率振幅分析</title>
+<link rel="stylesheet" href="../CSS/001.css">
+<link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.29.1.min.js"></script>
+
+</head>
+<body>
+    <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+
+    <!-- 深度分析下拉框-->
+     <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+  </div>
+  <main class="main-content">
+    <section class="content-section">
+      
+      
+      <!-- 上传Excel区域 -->
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display: none;">
+        </div>
+        <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+      </div>
+      
+      <!-- 输入 ID -->
+      <div class="action-section">
+        <label for="selectedID">输入分析ID:</label>
+        <input type="number" id="selectedID">
+        <button onclick="analyze()">开始分析</button>
+
+      </div>
+      
+      <!-- 状态显示区域 -->
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+      
+      <!-- 操作按钮区域 -->
+      <div class="action-section">
+        <button class="download-btn" id="downloadBtn" disabled>下载SVG</button>
+      </div>
+      
+      <!-- 图表展示区域 -->
+      <div class="chart-container">
+        <div id="plot" style="width:100%;height:600px;"></div>
+      </div>
+    </section>
+  </main>
+
+<div id="plot"></div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+    });
+
+    <!-- ========== 频率振幅分析逻辑 ========== -->
+    // === 修复 Excel 上传区域 ===
+
+// 点击按钮选择文件
+document.getElementById("selectFileBtn").addEventListener("click", function () {
+    document.getElementById("fileInput").click();
+});
+
+// 点击上传区域也能选择文件
+document.getElementById("uploadArea").addEventListener("click", function () {
+    document.getElementById("fileInput").click();
+});
+
+// 拖拽进入
+document.getElementById("uploadArea").addEventListener("dragover", function (e) {
+    e.preventDefault();
+    this.classList.add("dragover");
+});
+
+// 拖拽离开
+document.getElementById("uploadArea").addEventListener("dragleave", function () {
+    this.classList.remove("dragover");
+});
+
+// 松开拖拽：获取文件
+document.getElementById("uploadArea").addEventListener("drop", function (e) {
+    e.preventDefault();
+    this.classList.remove("dragover");
+
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+
+    document.getElementById("fileInput").files = e.dataTransfer.files;
+    document.getElementById("uploadStatus").innerHTML = "<p>文件已上传：" + file.name + "</p>";
+});
+
+// 选择文件后显示状态
+document.getElementById("fileInput").addEventListener("change", function () {
+    if (!this.files.length) return;
+    document.getElementById("uploadStatus").innerHTML = "<p>文件已上传：" + this.files[0].name + "</p>";
+});
+
+
+function analyze() {
+    const fileInput = document.getElementById('fileInput');
+    const selectedID = parseInt(document.getElementById('selectedID').value);
+
+    if (!fileInput.files.length) {
+        alert('请选择Excel文件！');
+        return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, {type: 'array'});
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonData = XLSX.utils.sheet_to_json(sheet, {raw:true});
+
+        // 检查必要列
+        const requiredVars = ['ID','X','Y','Time'];
+        if (!requiredVars.every(col => col in jsonData[0])) {
+            alert('Excel 必须包含 ID、X、Y、Time 列');
+            return;
+        }
+
+        // 获取所有唯一ID
+        const uniqueIDs = [...new Set(jsonData.map(d => d.ID))].sort((a,b)=>a-b);
+        if (!uniqueIDs.includes(selectedID)) {
+            alert('输入的ID不存在');
+            return;
+        }
+
+        const analyzeIDs = uniqueIDs.filter(id => id <= selectedID);
+
+        // 准备绘图数据
+        const combinedFreq = [];
+        const combinedAmp = [];
+
+        analyzeIDs.forEach(id => {
+            const idData = jsonData.filter(d => d.ID === id);
+            const time = idData.map(d => d.Time);
+            const x = idData.map(d => d.X);
+            const y = idData.map(d => d.Y);
+
+            const Fs = 1 / averageDiff(time);
+
+            // 简单滑动平均滤波
+            const xFiltered = smooth(x, 5);
+            const yFiltered = smooth(y, 5);
+
+            // 峰值检测
+            const freqX = calcFreq(xFiltered, Fs);
+            const freqY = calcFreq(yFiltered, Fs);
+
+            combinedFreq.push(average(freqX.concat(freqY)));
+
+            const ampX = meanAbsDeviation(xFiltered);
+            const ampY = meanAbsDeviation(yFiltered);
+            combinedAmp.push(average([ampX, ampY]));
+        });
+
+        // 绘制散点图
+        const trace = {
+            x: combinedFreq,
+            y: combinedAmp,
+            mode: 'markers+text',
+            type: 'scatter',
+            text: analyzeIDs.map(id => 'ID ' + id),
+            textposition: 'top right',
+            marker: { size: 12, color: combinedFreq, colorscale: 'Turbo', showscale: true }
+        };
+
+        Plotly.newPlot('plot', [trace], {
+            title: '各ID点的综合频率-振幅关系',
+            xaxis: { title: '平均频率 (Hz)' },
+            yaxis: { title: '平均振幅' }
+        });
+    };
+
+    reader.readAsArrayBuffer(fileInput.files[0]);
+}
+
+// ========== 辅助函数 ==========
+
+function average(arr) {
+    return arr.reduce((a,b)=>a+b,0)/arr.length;
+}
+
+function averageDiff(arr) {
+    let diffs = [];
+    for (let i=1;i<arr.length;i++) diffs.push(arr[i]-arr[i-1]);
+    return average(diffs);
+}
+
+function smooth(arr, windowSize) {
+    const result = [];
+    const half = Math.floor(windowSize/2);
+    for (let i=0;i<arr.length;i++) {
+        const start = Math.max(0,i-half);
+        const end = Math.min(arr.length,i+half);
+        result.push(average(arr.slice(start,end+1)));
+    }
+    return result;
+}
+
+function meanAbsDeviation(arr) {
+    const mean = average(arr);
+    return average(arr.map(v => Math.abs(v - mean)));
+}
+
+// 简单峰值间频率计算
+function calcFreq(arr, Fs) {
+    const peaks = findPeaks(arr);
+    const freqs = [];
+    for (let i=0;i<peaks.length-1;i++) {
+        const dt = (peaks[i+1]-peaks[i])/Fs;
+        freqs.push(1/(2*dt));
+    }
+    return freqs;
+}
+
+function findPeaks(arr) {
+    const peaks = [];
+    for (let i=1;i<arr.length-1;i++) {
+        if (arr[i] > arr[i-1] && arr[i] > arr[i+1]) peaks.push(i);
+    }
+    return peaks;
+}
+
+</script>
+</body>
+</html>

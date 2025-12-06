@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>平均频率对比 - 实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>平均频率对比</h2>
+      
+      <!-- 上传Excel区域 -->
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display: none;">
+        </div>
+        
+        <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+      </div>
+      
+      <!-- 状态显示区域 -->
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+      
+      <!-- 操作按钮区域 -->
+      <div class="action-section">
+        <button class="download-btn" id="downloadBtn" disabled>下载</button>
+        <button class="next-btn" id="nextBtn" disabled>点击进行X信号</button>
+      </div>
+      
+      <!-- 图表展示区域 -->
+      <div class="chart-container">
+        <div class="chart-placeholder">
+          <p>X-Y轨迹图展示区域</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  
+<!-- 下面这段脚本请完整替换你页面中原有的 <script>...</script> -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  // 页面元素
+  const uploadArea = document.getElementById('uploadArea');
+  const fileInput = document.getElementById('fileInput');
+  const selectFileBtn = document.getElementById('selectFileBtn');
+  const uploadStatus = document.getElementById('uploadStatus');
+  const downloadBtn = document.getElementById('downloadBtn'); // 保留为图像导出
+  const nextBtn = document.getElementById('nextBtn');
+
+  // 我会动态插入“下载频率 CSV”按钮，避免改动 HTML
+  const csvBtn = document.createElement('button');
+  csvBtn.textContent = '下载频率 CSV';
+  csvBtn.id = 'downloadCsvBtn';
+  csvBtn.disabled = true;
+  csvBtn.className = 'download-btn';
+  // 插入到 action-section（若存在）
+  const actionSection = document.querySelector('.action-section');
+  if (actionSection) actionSection.appendChild(csvBtn);
+
+  // 图表占位区（替换你的占位 image）
+  const chartContainer = document.querySelector('.chart-container .chart-placeholder');
+
+  let excelData = null;
+  let processedFreqs = []; // 每个 ID 的详细频率与诊断信息
+  let groupBarChart = null;
+
+  // UX helpers
+  function showStatus(msg, cls = '') {
+    uploadStatus.innerHTML = `<p class="${cls}">${msg}</p>`;
+    uploadStatus.className = 'upload-status ' + cls;
+  }
+
+  selectFileBtn.addEventListener('click', () => fileInput.click());
+  uploadArea.addEventListener('click', () => fileInput.click());
+
+  // Drag & drop
+  uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('drag-over'); });
+  uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag-over'));
+  uploadArea.addEventListener('drop', (e) => {
+    e.preventDefault(); uploadArea.classList.remove('drag-over');
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+
+  fileInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+  });
+
+  // ---------------- Excel 解析 ----------------
+  function handleFile(file) {
+    if (!file.name.match(/\.xlsx|\.xls|\.csv$/i)) {
+      showStatus('请选择 Excel 文件 (.xlsx/.xls/.csv)', 'error'); return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      showStatus('文件太大（>20MB）', 'error'); return;
+    }
+    showStatus('读取文件中...', 'uploading');
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const data = new Uint8Array(ev.target.result);
+        const wb = XLSX.read(data, { type: 'array' });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const json = XLSX.utils.sheet_to_json(sheet, { raw: true, defval: null });
+        if (!json || json.length === 0) throw new Error('表格为空');
+
+        // 规范列名识别（不区分大小写）
+        const headers = Object.keys(json[0]).map(h => h.trim());
+        const lowerMap = {}; headers.forEach(h => lowerMap[h.toLowerCase()] = h);
+        const need = ['id', 'x', 'y', 'time'];
+        const miss = need.filter(k => !lowerMap[k]);
+        if (miss.length > 0) {
+          showStatus('Excel 必须包含列：ID, X, Y, Time（不区分大小写）. 缺失：' + miss.join(','), 'error');
+          return;
+        }
+
+        // 归一化字段名为 ID,X,Y,Time in each row
+        excelData = json.map(r => ({
+          ID: r[lowerMap['id']],
+          X: r[lowerMap['x']],
+          Y: r[lowerMap['y']],
+          Time: r[lowerMap['time']]
+        }));
+
+        showStatus(`读取成功：共 ${excelData.length} 行`, 'success');
+        // 自动开始多 ID 分析
+        analyzeAllIDs();
+      } catch (err) {
+        console.error(err);
+        showStatus('读取失败: ' + err.message, 'error');
+      }
+    };
+    reader.onerror = (err) => { showStatus('读取失败: ' + err, 'error'); };
+    reader.readAsArrayBuffer(file);
+  }
+
+  // ---------------- 数值工具 & 算法实现 ----------------
+  // 检查时间有效性并返回排序后的 arrays，及诊断信息
+  function prepareSeries(rows) {
+    const diag = [];
+    // map to numbers
+    let T = rows.map(r => Number(r.Time));
+    let X = rows.map(r => Number(r.X));
+    let Y = rows.map(r => Number(r.Y));
+
+    // 检查 NaN
+    const nanCount = T.filter(isNaN).length + X.filter(isNaN).length + Y.filter(isNaN).length;
+    if (nanCount > 0) diag.push(`存在 ${nanCount} 个 NaN 值，已用 Number() 转换（若为非法字符串可能导致 NaN）`);
+
+    // 保证时间单调，若不单调则排序
+    const indexed = T.map((t, i) => ({ t, x: X[i], y: Y[i] }));
+    let sorted = indexed.slice().sort((a, b) => a.t - b.t);
+    if (!isSorted(indexed.map(d => d.t))) {
+      diag.push('Time 列非单调，已按 Time 排序（可能来自乱序记录）');
+    }
+
+    // 取排序后数组
+    T = sorted.map(d => d.t);
+    X = sorted.map(d => d.x);
+    Y = sorted.map(d => d.y);
+
+    // 检查时间间隔稳定性
+    const diffs = [];
+    for (let i = 1; i < T.length; i++) diffs.push(T[i] - T[i - 1]);
+    const meanDiff = diffs.reduce((a, b) => a + b, 0) / Math.max(diffs.length, 1);
+    const stdDiff = Math.sqrt(diffs.map(d => (d - meanDiff) ** 2).reduce((a, b) => a + b, 0) / Math.max(diffs.length, 1));
+    if (stdDiff > 1e-8 * Math.abs(meanDiff)) {
+      diag.push(`采样不均匀（stdInterval=${stdDiff.toExponential(2)}），将重采样为等间距时间轴`);
+      // 重采样到与原长度相同的等间距时间向量
+      const L = T.length;
+      const t0 = T[0], t1 = T[T.length - 1];
+      const uni = Array.from({ length: L }, (_, i) => t0 + (t1 - t0) * i / (L - 1));
+      X = interpLinear(T, X, uni);
+      Y = interpLinear(T, Y, uni);
+      T = uni;
+      diag.push('完成线性重采样');
+    }
+
+    return { T, X, Y, diag };
+  }
+
+  function isSorted(arr) {
+    for (let i = 1; i < arr.length; i++) if (arr[i] < arr[i - 1]) return false;
+    return true;
+  }
+
+  // 线性插值
+  function interpLinear(x, y, xq) {
+    if (x.length !== y.length) throw new Error('interpLinear: length mismatch');
+    const n = x.length;
+    const yq = [];
+    for (const xi of xq) {
+      if (xi <= x[0]) yq.push(y[0]);
+      else if (xi >= x[n - 1]) yq.push(y[n - 1]);
+      else {
+        // find interval (binary search)
+        let lo = 0, hi = n - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (x[mid] <= xi) lo = mid; else hi = mid;
+        }
+        const t = (xi - x[lo]) / (x[hi] - x[lo]);
+        yq.push(y[lo] + t * (y[hi] - y[lo]));
+      }
+    }
+    return yq;
+  }
+
+  // 更接近 filtfilt 的双向移动平均（镜像边界 + 卷积）
+  function zeroPhaseMovingAverage(data, win) {
+    if (data.length === 0) return [];
+    const k = Math.max(1, Math.floor(win));
+    const filt = Array(k).fill(1 / k);
+    // reflect padding
+    const left = data.slice(0, k).slice().reverse();
+    const right = data.slice(-k).slice().reverse();
+    const ext = left.concat(data, right);
+    const conv = [];
+    for (let i = 0; i < ext.length - k + 1; i++) {
+      let s = 0;
+      for (let j = 0; j < k; j++) s += ext[i + j] * filt[j];
+      conv.push(s);
+    }
+    // take middle part corresponding to original data
+    const start = k;
+    return conv.slice(start, start + data.length);
+  }
+
+  // 改良的 findPeaks，支持最小显著度（prominence）和最小间隔(minDist)
+  function findPeaksAdvanced(arr, options = {}) {
+    const minProm = options.minProminence || 0;
+    const minDist = options.minDistance || 1;
+    const N = arr.length;
+    const potential = [];
+    for (let i = 1; i < N - 1; i++) {
+      if (arr[i] > arr[i - 1] && arr[i] > arr[i + 1]) potential.push(i);
+    }
+    // compute prominence approx: value - max(nearest minima on left/right until higher peak)
+    const peaks = [];
+    for (let idx of potential) {
+      // left minima
+      let leftMin = arr[idx];
+      for (let l = idx; l >= 0; l--) {
+        leftMin = Math.min(leftMin, arr[l]);
+        if (arr[l] > arr[idx]) break;
+      }
+      let rightMin = arr[idx];
+      for (let r = idx; r < N; r++) {
+        rightMin = Math.min(rightMin, arr[r]);
+        if (arr[r] > arr[idx]) break;
+      }
+      const prom = arr[idx] - Math.max(leftMin, rightMin);
+      if (prom >= minProm) peaks.push({ idx, prom, val: arr[idx] });
+    }
+    // enforce minDist: greedy keep highest peaks first
+    peaks.sort((a, b) => b.val - a.val);
+    const kept = [];
+    for (const p of peaks) {
+      if (!kept.some(k => Math.abs(k.idx - p.idx) <= minDist)) kept.push(p);
+    }
+    // restore ascending index order
+    kept.sort((a, b) => a.idx - b.idx);
+    return kept.map(p => p.idx);
+  }
+
+  // 计算瞬时频率：两种方法并行计算
+  // methodA: peak-to-peak (1/avg(peak[i+1]-peak[i]))
+  // methodB: half-cycle using peak->next trough (1/(2*(troughIdx - peakIdx)/Fs))
+  function computeFrequenciesFromPeaks(peaks, troughs, T) {
+    const Fs = 1 / (T[1] - T[0] || 1);
+    const freqListA = []; // peak-to-peak
+    if (peaks.length >= 2) {
+      for (let i = 1; i < peaks.length; i++) {
+        freqListA.push(1 / (T[peaks[i]] - T[peaks[i - 1]]));
+      }
+    }
+    const freqListB = []; // peak->next trough method
+    for (let i = 0; i < peaks.length; i++) {
+      const p = peaks[i];
+      const laterTroughs = troughs.filter(t => t > p);
+      if (laterTroughs.length > 0) {
+        const td = (T[laterTroughs[0]] - T[p]);
+        if (td > 0) freqListB.push(1 / (2 * td));
+      }
+    }
+    return { freqListA, freqListB, Fs };
+  }
+
+  // 若两种方法差异大，取中间策略：取 median of combined or use method with more samples
+  function finalizeFrequency(freqListA, freqListB) {
+    const all = freqListA.concat(freqListB);
+    if (all.length === 0) return { mean: 0, method: 'none', note: '频率样本不足' };
+    // compute stats
+    const meanA = freqListA.length ? freqListA.reduce((a, b) => a + b, 0) / freqListA.length : NaN;
+    const meanB = freqListB.length ? freqListB.reduce((a, b) => a + b, 0) / freqListB.length : NaN;
+    // if both available and relative diff > 30% mark suspicious
+    if (!isNaN(meanA) && !isNaN(meanB)) {
+      const relDiff = Math.abs(meanA - meanB) / Math.max(meanA, meanB);
+      if (relDiff > 0.3) {
+        // suspicious - pick median of combined to be robust
+        const sorted = all.slice().sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        return { mean: median, method: 'median_combined', note: `方法A/B差异大 (relDiff=${(relDiff*100).toFixed(1)}%)，采用中位数` };
+      }
+    }
+    // otherwise prefer the method with more samples
+    if ((freqListA.length || 0) >= (freqListB.length || 0) && freqListA.length > 0) return { mean: meanA, method: 'peak-to-peak' , note: ''};
+    if (freqListB.length > 0) return { mean: meanB, method: 'peak-to-trough', note: ''};
+    // fallback median of all
+    const meanAll = all.reduce((a, b) => a + b, 0) / all.length;
+    return { mean: meanAll, method: 'combined', note: '' };
+  }
+
+  // ---------------- 主流程：对所有 ID 自动分析 ----------------
+  function analyzeAllIDs() {
+    if (!excelData || excelData.length === 0) {
+      showStatus('无数据可分析', 'error'); return;
+    }
+    // find unique IDs
+    const ids = Array.from(new Set(excelData.map(r => r.ID))).sort((a, b) => a - b);
+    if (ids.length === 0) { showStatus('未检测到 ID 列', 'error'); return; }
+
+    processedFreqs = []; // reset
+    showStatus(`开始分析 ${ids.length} 个 ID...`, 'uploading');
+
+    // iterate IDs
+    for (const id of ids) {
+      const rows = excelData.filter(r => r.ID === id);
+      if (!rows || rows.length < 3) {
+        processedFreqs.push({ id, meanX: 0, meanY: 0, detailX: [], detailY: [], diag: ['数据行数不足 (<3)'] });
+        continue;
+      }
+      // prepare (sort/resample/diagnostics)
+      const { T, X, Y, diag } = prepareSeries(rows);
+
+      // smoothing (zero phase)
+      const win = 5;
+      const Xf = zeroPhaseMovingAverage(X, win);
+      const Yf = zeroPhaseMovingAverage(Y, win);
+
+      // dynamic thresholds
+      const sdX = stdDev(Xf); const sdY = stdDev(Yf);
+      const minPromX = Math.max( sdX * 0.3, 1e-6 );
+      const minPromY = Math.max( sdY * 0.3, 1e-6 );
+      const minDist = Math.max(1, Math.round((T.length) * 0.02)); // min distance ~2% of length
+
+      const peaksX = findPeaksAdvanced(Xf, { minProminence: minPromX, minDistance: minDist });
+      const peaksY = findPeaksAdvanced(Yf, { minProminence: minPromY, minDistance: minDist });
+      const troughsX = findPeaksAdvanced(Xf.map(v => -v), { minProminence: minPromX, minDistance: minDist });
+      const troughsY = findPeaksAdvanced(Yf.map(v => -v), { minProminence: minPromY, minDistance: minDist });
+
+      // compute frequency lists
+      const { freqListA: fxA, freqListB: fxB } = computeFrequenciesFromPeaks(peaksX, troughsX, T);
+      const { freqListA: fyA, freqListB: fyB } = computeFrequenciesFromPeaks(peaksY, troughsY, T);
+
+      const resX = finalizeFrequency(fxA, fxB);
+      const resY = finalizeFrequency(fyA, fyB);
+
+      // diagnostics for low peak count
+      if (peaksX.length < 2 && (fxA.length === 0 && fxB.length === 0)) diag.push('X 峰数不足或频率样本不足');
+      if (peaksY.length < 2 && (fyA.length === 0 && fyB.length === 0)) diag.push('Y 峰数不足或频率样本不足');
+
+      // save detailed frequency sequences (time aligned for lists)
+      const detailX = buildDetailRows(fxA, fxB, T, peaksX, troughsX);
+      const detailY = buildDetailRows(fyA, fyB, T, peaksY, troughsY);
+
+      processedFreqs.push({
+        id,
+        meanX: resX.mean || 0,
+        meanY: resY.mean || 0,
+        methodX: resX.method, noteX: resX.note,
+        methodY: resY.method, noteY: resY.note,
+        detailX, detailY,
+        diag
+      });
+    } // end for ids
+
+    showStatus(`分析完成：共 ${processedFreqs.length} 个 ID`, 'success');
+    csvBtn.disabled = false;
+    downloadBtn.disabled = false;
+
+    // 绘制分组柱状图（每个 ID 一组，两数据集）
+    renderGroupBarChart(processedFreqs);
+  }
+
+  function buildDetailRows(listA, listB, T, peaks, troughs) {
+    // listA: peak-to-peak freq samples, listB: peak->trough freq samples
+    // approximate times: for listA use mid-point time between successive peaks; for listB use peak time
+    const rows = [];
+    if (listA && listA.length > 0 && peaks.length >= 2) {
+      for (let i = 0; i < listA.length; i++) {
+        const t = (T[peaks[i]] + T[peaks[i + 1]]) / 2;
+        rows.push({ time: t, freq: listA[i], method: 'peak-peak' });
+      }
+    }
+    if (listB && listB.length > 0 && peaks.length > 0) {
+      let j = 0;
+      for (let i = 0; i < peaks.length && j < listB.length; i++) {
+        // assign sequentially
+        const t = T[peaks[i]];
+        rows.push({ time: t, freq: listB[j], method: 'peak-trough' });
+        j++;
+      }
+    }
+    return rows;
+  }
+
+  // ---------------- 绘图 ----------------
+  function renderGroupBarChart(results) {
+    if (!chartContainer) return;
+    chartContainer.innerHTML = `<canvas id="groupBarCanvas" style="width:100%;height:420px;"></canvas>`;
+    const ctx = document.getElementById('groupBarCanvas').getContext('2d');
+
+    const labels = results.map(r => r.id.toString());
+    const dataX = results.map(r => +(r.meanX || 0).toFixed(4));
+    const dataY = results.map(r => +(r.meanY || 0).toFixed(4));
+
+    if (groupBarChart) groupBarChart.destroy();
+    groupBarChart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          { label: 'X 平均频率 (Hz)', data: dataX, stack: 'a' },
+          { label: 'Y 平均频率 (Hz)', data: dataY, stack: 'a' }
+        ]
+      },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index' },
+        plugins: { tooltip: { enabled: true }, legend: { position: 'top' } },
+        scales: { y: { beginAtZero: true, title: { display: true, text: '频率 (Hz)' } } }
+      }
+    });
+  }
+
+  // ---------------- CSV 导出 ----------------
+  csvBtn.addEventListener('click', function () {
+    if (!processedFreqs || processedFreqs.length === 0) { showStatus('无频率数据可导出', 'error'); return; }
+    // 构建 CSV：先 summary，再详细
+    const rows = [];
+    rows.push(['Summary: ID', 'MeanX(Hz)', 'MeanY(Hz)', 'MethodX', 'MethodY', 'Notes']);
+    for (const p of processedFreqs) {
+      rows.push([p.id, p.meanX, p.meanY, p.methodX || '', p.methodY || '', (p.noteX || '') + ';' + (p.noteY || '') + ';' + (p.diag || []).join('|')]);
+    }
+    rows.push([]);
+    rows.push(['Details: id', 'axis', 'time', 'freq', 'method']);
+    for (const p of processedFreqs) {
+      for (const d of p.detailX || []) rows.push([p.id, 'X', d.time, d.freq, d.method]);
+      for (const d of p.detailY || []) rows.push([p.id, 'Y', d.time, d.freq, d.method]);
+    }
+    const csv = rows.map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'freq_all_ids.csv'; a.click();
+    URL.revokeObjectURL(url);
+    showStatus('已生成频率 CSV 下载', 'success');
+  });
+
+  // 保留原有下载图像按钮（导出当前 group bar chart）
+  downloadBtn.addEventListener('click', () => {
+    if (!groupBarChart) { showStatus('无图表可导出', 'error'); return; }
+    const url = groupBarChart.toBase64Image();
+    const a = document.createElement('a'); a.href = url; a.download = 'AvgFrequency_allIDs.png'; a.click();
+    showStatus('已导出图像', 'success');
+  });
+
+  // nextBtn 保留跳转
+  nextBtn.addEventListener('click', () => { window.location.href = 'XSignal.html'; });
+
+  // ---------------- 小工具 ----------------
+  function stdDev(arr) {
+    if (!arr || arr.length === 0) return 0;
+    const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+    return Math.sqrt(arr.map(x => (x - m) ** 2).reduce((a, b) => a + b, 0) / arr.length);
+  }
+
+});
+</script>
+
+
+</body>
+</html>

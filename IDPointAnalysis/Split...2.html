@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>平均频率对比 - 实验室（含 MATLAB->JS 转换）</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+  <!-- 外部库 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.plot.ly/plotly-2.26.1.min.js"></script>
+  <style>
+    /* 额外微调样式 */
+    .control-row { display:flex; gap:12px; align-items:center; margin-top:1rem; }
+    .id-select { padding:8px 12px; border-radius:8px; border:1px solid #ddd; }
+    .analysis-results { margin-top:1.5rem; display:flex; flex-direction:column; gap:1.25rem; }
+    .single-result { background: #fff; padding:12px; border-radius:10px; box-shadow:0 6px 18px rgba(0,0,0,0.06); }
+    .result-actions { margin-top:8px; display:flex; gap:8px; }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link"><span class="icon">📦</span> <span class="text">数据处理</span></a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link"><span class="icon">📈</span> <span class="text">数据分析</span></a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <section class="content-section">
+      <h2>平均频率对比（Web版 - MATLAB 功能移植）</h2>
+
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式。表头必须包含：ID、X、Y、Time</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display:none;" />
+        </div>
+        <div class="control-row">
+          <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+          <label>选择ID（分析 1..selectedID）</label>
+          <select id="idSelect" class="id-select"><option value="">请先上传文件</option></select>
+          <label style="margin-left:12px;">每张图包含的点数: <input type="number" id="segmentSize" value="10" min="1" style="width:80px; margin-left:8px;"></label>
+          <button id="runBtn" class="next-btn" disabled>运行分析 (JS)</button>
+        </div>
+      </div>
+
+      <div class="status-section">
+        <div class="upload-status info" id="uploadStatus"><p>等待上传...</p></div>
+      </div>
+
+      <div class="analysis-results" id="results"></div>
+
+    </section>
+  </main>
+
+  <script>
+    // --- 工具函数与核心逻辑 ---
+    const fileInput = document.getElementById('fileInput');
+    const selectFileBtn = document.getElementById('selectFileBtn');
+    const uploadArea = document.getElementById('uploadArea');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const idSelect = document.getElementById('idSelect');
+    const runBtn = document.getElementById('runBtn');
+    const resultsDiv = document.getElementById('results');
+
+    let parsedData = null; // Array of rows: {ID, X, Y, Time}
+    let uniqueIDs = [];
+
+    selectFileBtn.addEventListener('click', () => fileInput.click());
+    uploadArea.addEventListener('click', () => fileInput.click());
+
+    uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('drag-over'); });
+    uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag-over'));
+    uploadArea.addEventListener('drop', (e) => {
+      e.preventDefault(); uploadArea.classList.remove('drag-over');
+      if (e.dataTransfer.files.length) handleFileUpload(e.dataTransfer.files[0]);
+    });
+
+    fileInput.addEventListener('change', (e) => { if (e.target.files.length) handleFileUpload(e.target.files[0]); });
+
+    function showStatus(msg, status='info'){
+      uploadStatus.className = 'upload-status ' + status;
+      uploadStatus.innerHTML = `<p>${msg}</p>`;
+    }
+
+    function handleFileUpload(file){
+      if (!file.name.match(/\.(xlsx|xls|csv)$/i)) { showStatus('请选择Excel文件！','error'); return; }
+      if (file.size > 10*1024*1024) { showStatus('文件过大，请选择小于10MB的Excel文件！','error'); return; }
+      showStatus(`正在读取: ${file.name}`, 'uploading');
+      const reader = new FileReader();
+      reader.onload = function(e){
+        const data = e.target.result;
+        let workbook;
+        try{
+          workbook = XLSX.read(data, {type: 'binary'});
+        } catch(err){
+          showStatus('读取失败: ' + err.message, 'error');
+          return;
+        }
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const json = XLSX.utils.sheet_to_json(firstSheet, {defval: null});
+        // 标准化表头：ID, X, Y, Time
+        if (!json.length) { showStatus('Excel表为空', 'error'); return; }
+        const keys = Object.keys(json[0]);
+        const lowerKeys = keys.map(k=>k.toLowerCase());
+        const map = {}; keys.forEach((k,i)=>{ map[k.toLowerCase()]=k; });
+        const need = ['id','x','y','time'];
+        for (const n of need) if (!lowerKeys.includes(n)) { showStatus(`缺少列: ${n}（大小写不敏感）`, 'error'); return; }
+        // 将数据转为统一格式
+        parsedData = json.map(row => ({
+          ID: row[map['id']],
+          X: Number(row[map['x']]),
+          Y: Number(row[map['y']]),
+          Time: Number(row[map['time']])
+        })).filter(r => r.ID !== null && !Number.isNaN(r.X) && !Number.isNaN(r.Y) && !Number.isNaN(r.Time));
+        if (!parsedData.length){ showStatus('未找到有效的数据行', 'error'); return; }
+        // 收集 unique IDs
+        uniqueIDs = Array.from(new Set(parsedData.map(r=>r.ID))).sort((a,b)=>a-b);
+        populateIDSelect();
+        showStatus(`读取成功: ${file.name} 。检测到 ${uniqueIDs.length} 个唯一 ID`, 'success');
+        runBtn.disabled = false;
+      };
+      // 读取为二进制字符串
+      reader.readAsBinaryString(file);
+    }
+
+    function populateIDSelect(){
+      idSelect.innerHTML = '';
+      const placeholder = document.createElement('option'); placeholder.value=''; placeholder.textContent = '请选择或输入ID（数值）'; idSelect.appendChild(placeholder);
+      uniqueIDs.forEach(id => { const o = document.createElement('option'); o.value = id; o.textContent = id; idSelect.appendChild(o); });
+      // 允许输入 - 使用 datalist 简化（也可直接输入）
+    }
+
+    runBtn.addEventListener('click', () => {
+      const selected = idSelect.value;
+      if (!selected){ alert('请选择一个 ID'); return; }
+      const selectedID = Number(selected);
+      if (!uniqueIDs.includes(selectedID)) { alert('所选 ID 不存在'); return; }
+      // 只分析用户选择的单个 ID
+      resultsDiv.innerHTML = '';
+      analyzeSingleID(selectedID);
+    });
+
+    // ========== 数据处理函数（仿 MATLAB） ==========
+    function movingAverage(arr, windowSize){
+      if (windowSize<=1) return arr.slice();
+      const half = Math.floor(windowSize/2);
+      const out = new Array(arr.length).fill(0);
+      for (let i=0;i<arr.length;i++){
+        let start = Math.max(0, i-half);
+        let end = Math.min(arr.length-1, i+half);
+        let sum=0, cnt=0;
+        for (let j=start;j<=end;j++){ sum += arr[j]; cnt++; }
+        out[i] = sum/cnt;
+      }
+      return out;
+    }
+
+    function isUniform(timeArr){
+      if (timeArr.length<2) return true;
+      const diffs = [];
+      for (let i=1;i<timeArr.length;i++) diffs.push(timeArr[i]-timeArr[i-1]);
+      const mean = diffs.reduce((a,b)=>a+b,0)/diffs.length;
+      const sd = Math.sqrt(diffs.map(d=>Math.pow(d-mean,2)).reduce((a,b)=>a+b,0)/diffs.length);
+      return sd <= 1e-10 * Math.abs(mean);
+    }
+
+    function linspace(a,b,n){
+      if (n===1) return [a];
+      const out=[]; for (let i=0;i<n;i++) out.push(a + (b-a)*i/(n-1)); return out;
+    }
+
+    function interp1(x, y, xi){
+      // assume x sorted
+      const yi = [];
+      for (const xv of xi){
+        if (xv <= x[0]) { yi.push(y[0]); continue; }
+        if (xv >= x[x.length-1]) { yi.push(y[y.length-1]); continue; }
+        // find interval
+        let j=0; while (x[j+1] < xv) j++;
+        const t = (xv - x[j])/(x[j+1]-x[j]);
+        yi.push(y[j] + t*(y[j+1]-y[j]));
+      }
+      return yi;
+    }
+
+    function std(arr){
+      const m = arr.reduce((a,b)=>a+b,0)/arr.length; return Math.sqrt(arr.map(x=>Math.pow(x-m,2)).reduce((a,b)=>a+b,0)/arr.length);
+    }
+
+    // 简单 findpeaks：局部极大值并且高于 prominenceThreshold
+    function findPeaks(signal, prominenceThreshold){
+      const peaks=[]; const locs=[];
+      for (let i=1;i<signal.length-1;i++){
+        if (signal[i]>signal[i-1] && signal[i]>signal[i+1] && signal[i] >= (prominenceThreshold || -Infinity)){
+          peaks.push(signal[i]); locs.push(i);
+        }
+      }
+      return {peaks, locs};
+    }
+
+    // 计算瞬时频率（仿 MATLAB 子函数）
+    function calc_instant_freq(locs_peaks, locs_troughs, Fs, timeArr){
+      const freq = []; const time_points=[];
+      const minLen = Math.min(locs_peaks.length, locs_troughs.length);
+      for (let i=0;i<minLen;i++){
+        // 找到第一个 trough 在 peak 后面
+        const valid = locs_troughs.filter(t => t>locs_peaks[i]);
+        if (valid.length){
+          const time_diff = (valid[0] - locs_peaks[i]) / Fs;
+          if (time_diff>0) { freq.push(1/(2*time_diff)); time_points.push(timeArr[locs_peaks[i]]); }
+        }
+      }
+      return {freq, time_points};
+    }
+
+    // jet colormap (n colors) 返回 array of 'rgb(r,g,b)'
+    function jetColorMap(n){
+      function clamp(v){ return Math.max(0, Math.min(1, v)); }
+      const cmap = [];
+      for (let i=0;i<n;i++){
+        const x = 2*i/(n-1); // 0..2
+        let r = clamp(Math.min(x-1.5, -x+4.5));
+        let g = clamp(Math.min(x-0.5, -x+3.5));
+        let b = clamp(Math.min(x+0.5, -x+2.5));
+        // simple scaling
+        r = Math.round(r*255); g = Math.round(g*255); b = Math.round(b*255);
+        cmap.push(`rgb(${r},${g},${b})`);
+      }
+      return cmap;
+    }
+
+    // 分析单个 ID 并渲染
+    function analyzeSingleID(id){
+      const rows = parsedData.filter(r => r.ID == id).sort((a,b)=>a.Time - b.Time);
+      if (!rows.length) return;
+      let time = rows.map(r=>r.Time.slice?Number(r.Time.slice(0)):Number(r.Time));
+      time = time.map(Number);
+      let x = rows.map(r=>Number(r.X));
+      let y = rows.map(r=>Number(r.Y));
+      const N = x.length;
+      // 重采样（如果非均匀采样）
+      if (!isUniform(time)){
+        showStatus(`ID ${id} 时间非均匀，正在重采样...`, 'info');
+        const uniformTime = linspace(Math.min(...time), Math.max(...time), time.length);
+        x = interp1(time, x, uniformTime);
+        y = interp1(time, y, uniformTime);
+        time = uniformTime;
+      }
+      const Fs = 1 / (time.length>1 ? (time[1]-time[0]) : 1);
+      // 滤波（移动平均）
+      const windowSize = Math.min(5, Math.max(1, Math.floor(N/20) || 5));
+      const x_filtered = movingAverage(x, windowSize);
+      const y_filtered = movingAverage(y, windowSize);
+      // 峰值检测
+      const px = findPeaks(x_filtered, 0.5*std(x_filtered));
+      const tx = findPeaks(x_filtered.map(v=>-v), 0.5*std(x_filtered));
+      const py = findPeaks(y_filtered, 0.5*std(y_filtered));
+      const ty = findPeaks(y_filtered.map(v=>-v), 0.5*std(y_filtered));
+      // 瞬时频率
+      const fx = calc_instant_freq(px.locs, tx.locs, Fs, time);
+      const fy = calc_instant_freq(py.locs, ty.locs, Fs, time);
+
+      // 绘图分段：按用户输入的点数分段，每段生成独立小图
+      const segSize = parseInt(document.getElementById('segmentSize')?.value) || 10;
+      const numSegments = Math.ceil(N / segSize);
+
+      // 创建容器（一个 ID 一个容器，容器内每段为小图）
+      const container = document.createElement('div'); container.className='single-result';
+      const title = document.createElement('h3'); title.textContent = `ID ${id} - 分割轨迹 (${N} 点, ${numSegments} 段, 每段 ${segSize} 点)`;
+      container.appendChild(title);
+
+      const cmap = jetColorMap(N);
+
+      for (let seg=0; seg<numSegments; seg++){
+        const startIdx = seg * segSize;
+        const endIdx = Math.min((seg+1) * segSize, N);
+
+        const segContainer = document.createElement('div'); segContainer.style.marginTop = '12px';
+        const segTitle = document.createElement('h4'); segTitle.textContent = `段 ${seg+1}: 点 ${startIdx+1} - ${endIdx}`;
+        segContainer.appendChild(segTitle);
+
+        const segPlotDiv = document.createElement('div'); segPlotDiv.id = `plot_${id}_seg${seg}`; segPlotDiv.style.width = '100%'; segPlotDiv.style.height = '320px';
+        segContainer.appendChild(segPlotDiv);
+
+        // 构建此段的 traces
+        const traces_seg = [];
+        for (let k=startIdx; k<endIdx-1; k++){
+          traces_seg.push({ x:[x[k], x[k+1]], y:[y[k], y[k+1]], mode:'lines', line:{width:2}, hoverinfo:'none', showlegend:false, line_color:cmap[k] });
+        }
+        traces_seg.push({ x: x.slice(startIdx, endIdx), y: y.slice(startIdx, endIdx), mode:'markers', marker:{size:6, color: cmap.slice(startIdx, endIdx)}, name:`段 ${seg+1}` });
+        traces_seg.push({ x: [x[startIdx]], y:[y[startIdx]], mode:'markers', marker:{size:9, color:'green'}, name:'起点', showlegend:false });
+        traces_seg.push({ x: [x[endIdx-1]], y:[y[endIdx-1]], mode:'markers', marker:{size:9, color:'red'}, name:'终点', showlegend:false });
+
+        const layout_seg = { xaxis:{title:'X'}, yaxis:{title:'Y'}, margin:{t:30, l:50, r:30, b:40}, height:320, plot_bgcolor:'#ffffff' };
+
+        Plotly.newPlot(segPlotDiv, traces_seg, layout_seg, {responsive:true});
+
+        // 下载按钮（此段）
+        const btnRow = document.createElement('div'); btnRow.className = 'result-actions';
+        const savePNG = document.createElement('button'); savePNG.className='download-btn'; savePNG.textContent = '下载 PNG';
+        const saveSVG = document.createElement('button'); saveSVG.className='download-btn'; saveSVG.textContent = '下载 SVG';
+        btnRow.appendChild(savePNG); btnRow.appendChild(saveSVG);
+        segContainer.appendChild(btnRow);
+
+        savePNG.addEventListener('click', () => {
+          Plotly.toImage(segPlotDiv, {format:'png', height:layout_seg.height, width:Math.min(1200, window.innerWidth-100)})
+            .then(url => { const a = document.createElement('a'); a.href = url; a.download = `ID_${id}_seg${seg}.png`; a.click(); })
+            .catch(err=>alert('导出失败: '+err));
+        });
+        saveSVG.addEventListener('click', () => {
+          Plotly.toImage(segPlotDiv, {format:'svg', height:layout_seg.height, width:Math.min(1200, window.innerWidth-100)})
+            .then(url => { const blob = dataURLToBlob(url); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `ID_${id}_seg${seg}.svg`; link.click(); })
+            .catch(err=>alert('导出失败: '+err));
+        });
+
+        container.appendChild(segContainer);
+      }
+
+      // 一键全部下载按钮
+const downloadAllPngBtn = document.createElement('button');
+        downloadAllPngBtn.className = 'download-btn';
+        downloadAllPngBtn.textContent = '一键下载全部段图 (PNG ZIP)';
+        downloadAllPngBtn.style.marginTop = '15px';
+        downloadAllPngBtn.addEventListener('click', ()=> downloadAllSegments(id, numSegments));
+
+        const downloadAllSvgBtn = document.createElement('button');
+        downloadAllSvgBtn.className = 'download-btn';
+        downloadAllSvgBtn.textContent = '一键下载全部段图 (SVG ZIP)';
+        downloadAllSvgBtn.style.marginTop = '15px';
+        downloadAllSvgBtn.style.marginLeft = '8px';
+        downloadAllSvgBtn.addEventListener('click', ()=> downloadAllSVGs(id, numSegments));
+
+        container.appendChild(downloadAllPngBtn);
+        container.appendChild(downloadAllSvgBtn);
+
+        resultsDiv.appendChild(container);
+
+    }
+
+    function dataURLToBlob(dataurl){
+      const arr = dataurl.split(','); const mime = arr[0].match(/:(.*?);/)[1]; const bstr = atob(arr[1]); let n = bstr.length; const u8arr = new Uint8Array(n);
+      while(n--) u8arr[n] = bstr.charCodeAt(n);
+      return new Blob([u8arr], {type:mime});
+    }
+
+    // 初始化 - 下拉菜单与事件（页面脚本首段有导航相关）
+    document.addEventListener('DOMContentLoaded', () => {
+      // 保持之前的导航脚本行为（简化，不完整）
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      dataProcessing && dataProcessing.addEventListener('click', e=>{ e.preventDefault(); alert('数据处理'); });
+      dataAnalysis && dataAnalysis.addEventListener('click', e=>{ e.preventDefault(); alert('数据分析'); });
+    });
+
+  </script>
+<!-- JSZip CDN -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+// 一键下载全部段落图
+function downloadAllSegments(id, numSegments){
+  const zip = new JSZip();
+  const folder = zip.folder(`ID_${id}_all_segments`);
+
+  const promises = [];
+
+  for(let seg=0; seg<numSegments; seg++){
+    const segDiv = document.getElementById(`plot_${id}_seg${seg}`);
+    if (!segDiv) continue;
+
+    const p = Plotly.toImage(segDiv, {
+      format:'png',
+      height:segDiv.layout?.height || 320,
+      width:Math.min(1200, window.innerWidth-100)
+    }).then(url=>{
+      const base64 = url.split(',')[1];
+      folder.file(`ID_${id}_seg${seg+1}.png`, base64, {base64:true});
+    });
+
+    promises.push(p);
+  }
+
+  Promise.all(promises).then(()=>{
+    zip.generateAsync({type:"blob"}).then(blob=>{
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `ID_${id}_all_segments.zip`;
+      link.click();
+    });
+  });
+}
+
+// 正确实现的一键导出 SVG 并打包函数
+function downloadAllSVGs(id, numSegments) {
+  const zip = new JSZip();
+  const folder = zip.folder(`ID_${id}_all_segments_svg`);
+  const promises = [];
+
+  for (let seg = 0; seg < numSegments; seg++) {
+    const segDiv = document.getElementById(`plot_${id}_seg${seg}`);
+    if (!segDiv) continue;
+
+    const promise = Plotly.toImage(segDiv, {
+      format: 'svg',
+      height: 320,
+      width: Math.min(1200, window.innerWidth - 100)
+    }).then(url => {
+      if (url.startsWith('data:image/svg+xml;base64,')) {
+        const base64Data = url.split(',')[1];
+        const svgText = atob(base64Data);
+        folder.file(`ID_${id}_seg${seg + 1}.svg`, svgText);
+      } else if (url.startsWith('data:image/svg+xml,')) {
+        const svgData = decodeURIComponent(url.split(',')[1]);
+        folder.file(`ID_${id}_seg${seg + 1}.svg`, svgData);
+      } else if (url.startsWith('<svg')) {
+        folder.file(`ID_${id}_seg${seg + 1}.svg`, url);
+      }
+    }).catch(err => {
+      console.warn(`SVG export failed for segment ${seg}:`, err);
+    });
+
+    promises.push(promise);
+  }
+
+  Promise.allSettled(promises).then(() => {
+    zip.generateAsync({ type: "blob" }).then(blob => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `ID_${id}_all_segments_svg.zip`;
+      link.click();
+    }).catch(err => {
+      alert('创建ZIP文件失败: ' + err.message);
+    });
+  });
+}
+</script>
+
+
+</body>
+</html>

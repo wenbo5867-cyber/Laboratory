@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>处理Excel表格 - 实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/VideoRecognition/ProcessExcel.css">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+    <!-- 深度分析下拉框-->
+     <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>处理Excel表格</h2>
+      
+      <!-- 上传Excel区域 -->
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display: none;">
+        </div>
+        
+        <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+      </div>
+      
+      <!-- 状态显示区域 -->
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+      
+      <!-- 操作按钮区域 -->
+      <div class="action-section">
+        <button class="download-btn" id="downloadBtn" disabled>下载</button>
+        <button class="next-btn" id="nextBtn" disabled>点击进入数据分析</button>
+      </div>
+      
+      <!-- 数据展示区域 -->
+      <div class="data-container" id="dataContainer">
+        <!-- 数据表格将在这里动态加载 -->
+      </div>
+    </section>
+  </main>
+  
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+    });
+
+document.addEventListener("DOMContentLoaded", function () {
+    const fileInput = document.getElementById("fileInput");
+    const uploadArea = document.getElementById("uploadArea");
+    const downloadBtn = document.getElementById("downloadBtn");
+
+    let processedData = null;  // 处理后的数据
+
+    uploadArea.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", handleExcel);
+
+    // 读取 Excel 文件
+    function handleExcel(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        let reader = new FileReader();
+        reader.onload = function (e) {
+            const data = e.target.result;
+            const workbook = XLSX.read(data, { type: "binary" });
+
+            // 默认读取第一张工作表
+            const sheetName = workbook.SheetNames[0];
+            const sheet = workbook.Sheets[sheetName];
+            let json = XLSX.utils.sheet_to_json(sheet);
+
+            // 进行 MATLAB 同款数据处理
+            processedData = addMovementColumns(json);
+
+            // 激活下载按钮
+            downloadBtn.disabled = false;
+        };
+        reader.readAsBinaryString(file);
+    }
+
+    // -------------------------------
+    // 完整等价 MATLAB add_movement_columns()
+    // -------------------------------
+    function addMovementColumns(data) {
+        // 检查必要列
+        const required = ["ID", "frame", "X", "Y"];
+        for (let c of required) {
+            if (!(c in data[0])) {
+                alert("缺少必要的列: " + c);
+                return null;
+            }
+        }
+
+        // 按 ID、frame 排序
+        data.sort((a, b) => {
+            if (a.ID !== b.ID) return a.ID - b.ID;
+            return a.frame - b.frame;
+        });
+
+        // 初始化新列
+        data.forEach(row => {
+            row.deltaX = null;
+            row.deltaY = null;
+            row.vector = null;
+        });
+
+        // 获取所有 ID
+        const ids = [...new Set(data.map(d => d.ID))];
+
+        // 为每个 ID 分别计算
+        ids.forEach(id => {
+            const group = data.filter(d => d.ID === id);
+
+            for (let i = 1; i < group.length; i++) {
+                let prev = group[i - 1];
+                let curr = group[i];
+
+                // 仅计算连续 frame
+                if (curr.frame - prev.frame === 1) {
+                    curr.deltaX = curr.X - prev.X;
+                    curr.deltaY = curr.Y - prev.Y;
+                    curr.vector = Math.sqrt(curr.deltaX ** 2 + curr.deltaY ** 2);
+                }
+            }
+        });
+
+        return data;
+    }
+
+    // -------------------------------
+    // 下载按钮：导出新的 Excel 文件
+    // -------------------------------
+    downloadBtn.addEventListener("click", function () {
+        if (!processedData) return;
+
+        const ws = XLSX.utils.json_to_sheet(processedData);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "sheet1");
+
+        // 生成文件名
+        const filename = "output_with_movement.xlsx";
+
+        XLSX.writeFile(wb, filename);
+    });
+});
+
+  </script>
+</body>
+</html>

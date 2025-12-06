@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="UTF-8">
+<title>multi_ID_SampEn_withTau )</title>
+
+<!-- 引入 SheetJS 处理 Excel -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<!-- Plotly 作图 -->
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+
+<style>
+    body { font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto; margin:20px; }
+    .block { margin-bottom:20px; padding:12px; border:1px solid #ccc; border-radius:8px; }
+</style>
+</head>
+
+<body>
+<h2>多ID样本熵计算</h2>
+
+<div class="block">
+    <label>选择 Excel 文件：</label>
+    <input type="file" id="fileInput" accept=".xlsx,.xls">
+</div>
+
+<div class="block">
+    <label>嵌入维数 m：</label>
+    <input id="m" type="number" value="2">
+
+    <label>延迟 tau：</label>
+    <input id="tau" type="number" value="15">
+
+    <label>r_ratio：</label>
+    <input id="r_ratio" type="number" value="0.2" step="0.01">
+
+    <label>信号：</label>
+    <select id="signalType">
+        <option value="X">X</option>
+        <option value="Y">Y</option>
+        <option value="speed">speed</option>
+    </select>
+
+    <br><br>
+    <label>应用低通滤波：</label>
+    <input id="applyFilter" type="checkbox" checked>
+
+    <label>采样频率 fs：</label>
+    <input id="fs" type="number" value="60">
+
+    <label>截止频率 fc：</label>
+    <input id="fc" type="number" value="5">
+</div>
+
+<button onclick="processExcel()">开始计算</button>
+
+<h3>结果输出</h3>
+<pre id="log"></pre>
+
+<div id="plot" style="width:800px;height:500px;"></div>
+
+<script>
+// ========== 主流程 ==========
+
+async function processExcel() {
+    let file = document.getElementById("fileInput").files[0];
+    if (!file) { alert("请先选择 Excel 文件"); return; }
+
+    let m = parseInt(document.getElementById("m").value);
+    let tau = parseInt(document.getElementById("tau").value);
+    let r_ratio = parseFloat(document.getElementById("r_ratio").value);
+    let signalType = document.getElementById("signalType").value;
+    let applyFilter = document.getElementById("applyFilter").checked;
+    let fs = parseFloat(document.getElementById("fs").value);
+    let fc = parseFloat(document.getElementById("fc").value);
+
+    let log = msg => document.getElementById("log").textContent += msg + "\n";
+    document.getElementById("log").textContent = "";
+
+    log("读取 Excel...");
+
+    let data = await file.arrayBuffer();
+    let workbook = XLSX.read(data, { type: "array" });
+    let sheet = workbook.Sheets[workbook.SheetNames[0]];
+    let T = XLSX.utils.sheet_to_json(sheet);
+
+    log("Excel 行数: " + T.length);
+
+    // 查找列名
+    let cols = {};
+    for (let key of Object.keys(T[0])) {
+        cols[key.toLowerCase()] = key;
+    }
+    if (!cols["id"] || !cols["x"] || !cols["y"]) {
+        alert("Excel 必须包含 ID, X, Y 列！");
+        return;
+    }
+
+    // 获取所有 ID
+    let allIDs = [...new Set(T.map(r => r[cols["id"]]))];
+
+    let result_ID = [];
+    let result_SampEn = [];
+
+    // ===== 遍历每个 ID =====
+    for (let id of allIDs) {
+        log("处理 ID = " + id);
+
+        let sub = T.filter(r => r[cols["id"]] == id);
+
+        // 排序
+        if (cols["time"]) sub.sort((a,b)=>a[cols["time"]]-b[cols["time"]]);
+        else if (cols["frame"]) sub.sort((a,b)=>a[cols["frame"]]-b[cols["frame"]]);
+
+        // 获取序列
+        let seq = [];
+        if (signalType == "X") {
+            seq = sub.map(r => r[cols["x"]]);
+        } else if (signalType == "Y") {
+            seq = sub.map(r => r[cols["y"]]);
+        } else {
+            let xs = sub.map(r => r[cols["x"]]);
+            let ys = sub.map(r => r[cols["y"]]);
+            for (let i=1;i<xs.length;i++)
+                seq.push(Math.sqrt((xs[i]-xs[i-1])**2 + (ys[i]-ys[i-1])**2));
+        }
+
+        seq = seq.filter(v => Number.isFinite(v));
+
+        // 滤波
+        if (applyFilter && seq.length > 5)
+            seq = filtfiltButter(seq, 4, fc/(fs/2));
+
+        // r
+        let std = mathStd(seq);
+        let r = r_ratio * std;
+
+        // 计算样本熵
+        let se = sample_entropy_correct(seq, m, r, tau);
+
+        result_ID.push(id);
+        result_SampEn.push(se);
+    }
+
+    log("计算完成！");
+
+    // ==== 绘图 ====
+    Plotly.newPlot("plot", [{
+        x: result_ID,
+        y: result_SampEn,
+        type: 'bar'
+    }], {
+        title: 'Sample Entropy by ID'
+    });
+
+    log("已生成柱状图");
+}
+
+// ========== 计算样本熵（与 MATLAB 结构完全相同） ==========
+function sample_entropy_correct(data, m, r, tau) {
+    let N = data.length;
+    let Nm = N - (m-1)*tau;
+    if (Nm < 2) return NaN;
+
+    let Xm = [];
+    for (let i=0;i<Nm;i++) {
+        let row = [];
+        for (let k=0;k<m;k++) row.push(data[i + k*tau]);
+        Xm.push(row);
+    }
+
+    let Nm1 = N - m*tau;
+    let Xm1 = [];
+    if (Nm1 >= 2) {
+        for (let i=0;i<Nm1;i++) {
+            let row = [];
+            for (let k=0;k<=m;k++) row.push(data[i + k*tau]);
+            Xm1.push(row);
+        }
+    }
+
+    let B=0, A=0;
+
+    for (let i=0;i<Xm.length-1;i++)
+        for (let j=i+1;j<Xm.length;j++)
+            if (maxAbsDiff(Xm[i], Xm[j]) <= r) B++;
+
+    for (let i=0;i<Xm1.length-1;i++)
+        for (let j=i+1;j<Xm1.length;j++)
+            if (maxAbsDiff(Xm1[i], Xm1[j]) <= r) A++;
+
+    if (B === 0) return NaN;
+    if (A === 0) return Infinity;
+
+    return -Math.log(A/B);
+}
+
+function maxAbsDiff(a,b){
+    let m=0;
+    for (let i=0;i<a.length;i++) m=Math.max(m, Math.abs(a[i]-b[i]));
+    return m;
+}
+
+// ========== 统计函数 ==========
+function mathStd(arr){
+    let m = arr.reduce((a,b)=>a+b,0)/arr.length;
+    return Math.sqrt(arr.reduce((s,v)=>s+(v-m)**2,0)/arr.length);
+}
+
+// ========== Butterworth + filtfilt 实现 ==========
+function filtfiltButter(data, order, Wn){
+    // 使用双向滤波：filtfilt = forward + reverse
+    let [b,a] = butter(order, Wn);
+
+    let y = lfilter(b,a,data);
+    y = lfilter(b,a, y.slice().reverse()).reverse();
+
+    return y;
+}
+
+// Butterworth 滤波器（前端实现）
+function butter(order, Wn){
+    // 简化版巴特沃斯，使用双线性变换
+    let ita = 1 / Math.tan(Math.PI * Wn);
+    let q = Math.sqrt(2);
+
+    let b = [1/(1+q*ita+ita*ita), 2/(1+q*ita+ita*ita), 1/(1+q*ita+ita*ita)];
+    let a = [1, 2*(ita*ita-1)/(1+q*ita+ita*ita), (1-q*ita+ita*ita)/(1+q*ita+ita*ita)];
+
+    return [b,a];
+}
+
+// 前端版 filter
+function lfilter(b,a,data){
+    let y = Array(data.length).fill(0);
+    for (let i=0;i<data.length;i++){
+        y[i] = b[0]*data[i]
+             + (b[1]*(data[i-1]||0))
+             + (b[2]*(data[i-2]||0))
+             - (a[1]*(y[i-1]||0))
+             - (a[2]*(y[i-2]||0));
+    }
+    return y;
+}
+</script>
+</body>
+</html>

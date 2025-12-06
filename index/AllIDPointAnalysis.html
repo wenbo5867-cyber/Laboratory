@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>每个ID点分析结果 - 实验室</title>
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis.css">
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+
+    <!-- 深度分析下拉框-->
+     <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>所有ID点分析结果</h2>
+      <div class="analysis-options">
+        <div class="option-card" data-page="trajectory-comparison">
+          <h3>所有ID点运动轨迹对比</h3>
+          <p>查看所有ID点的运动轨迹对比图</p>
+        </div>
+        <div class="option-card" data-page="frequency-comparison">
+          <h3>所有ID平均频率对比</h3>
+          <p>查看所有ID点的平均频率对比</p>
+        </div>
+        <div class="option-card" data-page="amplitude-comparison">
+          <h3>所有ID平均振幅对比</h3>
+          <p>查看所有ID点的平均振幅对比</p>
+        </div>
+        <div class="option-card" data-page="frequency-amplitude">
+          <h3>各ID点综合频率-振幅关系</h3>
+          <p>查看各ID点频率与振幅的关系图</p>
+        </div>
+        <div class="option-card" data-page="amplitude-xy">
+          <h3>X/Y方向振幅对比</h3>
+          <p>查看X/Y方向的振幅对比分析</p>
+        </div>
+        <div class="option-card" data-page="frequency-xy">
+          <h3>X/Y方向频率对比</h3>
+          <p>查看X/Y方向的频率对比分析</p>
+        </div>
+        <div class="option-card" data-page="all-charts">
+          <h3>上述全部图片</h3>
+          <p>查看所有分析图表</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+      
+      // 分析选项点击事件
+      document.querySelectorAll('.option-card').forEach(card => {
+        card.addEventListener('click', function() {
+          const page = this.getAttribute('data-page');
+          switch(page) {
+            case 'trajectory-comparison':
+              window.location.href = '../AllIDPointAnalysis/TrajectoryComparison.html';
+              break;
+            case 'frequency-comparison':
+              window.location.href = '../AllIDPointAnalysis/FrequencyComparison.html';
+              break;
+            case 'amplitude-comparison':
+              window.location.href = '../AllIDPointAnalysis/AmplitudeComparison.html';
+              break;
+            case 'frequency-amplitude':
+              window.location.href = '../AllIDPointAnalysis/FrequencyAmplitude.html';
+              break;
+            case 'amplitude-xy':
+              window.location.href = '../AllIDPointAnalysis/AmplitudeXY.html';
+              break;
+            case 'frequency-xy':
+              window.location.href = '../AllIDPointAnalysis/FrequencyXY.html';
+              break;
+            case 'all-charts':
+              window.location.href = '../AllIDPointAnalysis/AllCharts.html';
+              break;
+          }
+        });
+      });
+    });
+  </script>
+</body>
+</html>

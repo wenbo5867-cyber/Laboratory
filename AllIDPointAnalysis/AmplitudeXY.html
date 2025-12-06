@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>按 ID 计算 X/Y 平均振幅箱线图</title>
+<link rel="stylesheet" href="../CSS/001.css">
+<link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.20.0.min.js"></script>
+
+<style>
+  
+  
+  .upload-area {
+    border: 2px dashed #bbb; padding: 25px; text-align: center;
+    border-radius: 8px; cursor: pointer; background: #fafafa;
+  }
+  .upload-area.drag-over { background: #e8f6ff; border-color: #5ab2ff; }
+  #plotX, #plotY { width: 100%; height: 480px; }
+  .btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+  .btn.primary { background: #1976d2; color: white; border: none; }
+  .btn.ghost { background: white; border: 1px solid #aaa; }
+</style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+
+    <!-- 深度分析下拉框-->
+     <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+  </div>
+<h2>按 ID 平均振幅箱线图（X / Y）</h2>
+
+<div class="upload-area" id="uploadArea">
+  <p>点击选择 Excel 文件 或 拖拽到这里</p>
+  <p>（需包含列：ID, X, Y, 可选 Time）</p>
+  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display:none">
+</div>
+
+<p id="status">等待上传...</p>
+
+<button id="drawBtn" class="btn primary" disabled>开始分析并绘图</button>
+<button id="saveBox" class="btn ghost" disabled>保存箱线图为 SVG</button>
+
+<div id="plotBox"></div>
+
+<script>
+
+  document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+    });
+let rawRows = [];
+
+function showStatus(msg) {
+  document.getElementById("status").innerText = msg;
+}
+
+/* ========== 文件上传 ========== */
+const uploadArea = document.getElementById("uploadArea");
+const fileInput = document.getElementById("fileInput");
+
+uploadArea.addEventListener("click", () => fileInput.click());
+uploadArea.addEventListener("dragover", e => { e.preventDefault(); uploadArea.classList.add("drag-over"); });
+uploadArea.addEventListener("dragleave", () => uploadArea.classList.remove("drag-over"));
+uploadArea.addEventListener("drop", e => {
+  e.preventDefault();
+  uploadArea.classList.remove("drag-over");
+  handleFile(e.dataTransfer.files[0]);
+});
+
+fileInput.addEventListener("change", e => { if(e.target.files.length) handleFile(e.target.files[0]); });
+
+function handleFile(file) {
+  if(!file) return;
+  const reader = new FileReader();
+  const fname = file.name.toLowerCase();
+  showStatus("读取文件中...");
+
+  reader.onload = evt => {
+    try {
+      if(fname.endsWith(".csv")){
+        const ws = XLSX.read(evt.target.result, {type:"string"}).Sheets.Sheet1;
+        rawRows = XLSX.utils.sheet_to_json(ws);
+      } else {
+        const wb = XLSX.read(evt.target.result, {type:"array"});
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        rawRows = XLSX.utils.sheet_to_json(sheet);
+      }
+    } catch(err) {
+      showStatus("文件读取失败：" + err.message);
+      return;
+    }
+
+    if(rawRows.length === 0) { showStatus("文件为空或格式错误！"); return; }
+
+    // 转小写键名
+    rawRows = rawRows.map(r => { 
+      const out = {}; 
+      for(let k in r) out[k.toLowerCase()] = r[k]; 
+      return out;
+    });
+
+    if(!("x" in rawRows[0] && "y" in rawRows[0] && "id" in rawRows[0])){
+      showStatus("缺少必要列：ID, X, Y");
+      return;
+    }
+
+    showStatus(`已加载 ${rawRows.length} 行数据，准备分析。`);
+    document.getElementById("drawBtn").disabled = false;
+  };
+
+  if(fname.endsWith(".csv")) reader.readAsText(file);
+  else reader.readAsArrayBuffer(file);
+}
+
+/* ========== 平滑函数 ========== */
+function movingAverage(arr, w=5){
+  const half = Math.floor(w/2);
+  const out = [];
+  for(let i=0; i<arr.length; i++){
+    let s=0, c=0;
+    for(let j=i-half; j<=i+half; j++){
+      if(j>=0 && j<arr.length){ s+=arr[j]; c++; }
+    }
+    out.push(s/c);
+  }
+  return out;
+}
+
+/* ========== 计算振幅 ========== */
+function calcAmplitude(values){
+  const avg = values.reduce((a,b)=>a+b,0)/values.length;
+  return values.map(v => Math.abs(v-avg));
+}
+
+/* ========== 按 ID 分组计算平均振幅 ========== */
+function calcMeanAmpByID(rows){
+  const idMap = {};
+  rows.forEach(r => {
+    const id = r.id;
+    const x = Number(r.x);
+    const y = Number(r.y);
+    if(isNaN(x) || isNaN(y)) return;
+    if(!idMap[id]) idMap[id] = {xs:[], ys:[]};
+    idMap[id].xs.push(x);
+    idMap[id].ys.push(y);
+  });
+
+  const meanAmpX = [];
+  const meanAmpY = [];
+
+  for(const id in idMap){
+    const xFilt = movingAverage(idMap[id].xs, 5);
+    const yFilt = movingAverage(idMap[id].ys, 5);
+    meanAmpX.push(calcAmplitude(xFilt).reduce((a,b)=>a+b,0)/xFilt.length); // 每个ID平均振幅
+    meanAmpY.push(calcAmplitude(yFilt).reduce((a,b)=>a+b,0)/yFilt.length);
+  }
+
+  return {meanAmpX, meanAmpY};
+}
+
+/* ========== 绘图按钮 ========== */
+document.getElementById("drawBtn").addEventListener("click", ()=>{
+  showStatus("处理中...");
+  const {meanAmpX, meanAmpY} = calcMeanAmpByID(rawRows);
+
+  const traceX = {y: meanAmpX, type:"box", name:"X方向", boxpoints:false};
+  const traceY = {y: meanAmpY, type:"box", name:"Y方向", boxpoints:false};
+
+  const layout = {title:"X/Y方向平均振幅对比", margin:{t:50,l:60,r:20,b:40}, yaxis:{title:"振幅"}};
+
+  Plotly.newPlot("plotBox", [traceX, traceY], layout, {responsive:true});
+
+  document.getElementById("saveBox").disabled = false;
+  showStatus("绘图完成！");
+});
+
+/* ========== SVG 导出 ========== */
+document.getElementById("saveBox").addEventListener("click", ()=>{
+  Plotly.toImage(document.getElementById("plotBox"), {format:"svg", height:800, width:1200}).then(url=>{
+    const a = document.createElement("a");
+    a.href = url; a.download = "Amplitude_XY.svg";
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+});
+</script>
+</body>
+</html>

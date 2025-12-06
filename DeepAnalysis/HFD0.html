@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>HFD 拟合</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: Arial; margin: 20px; }
+input, select, button { margin: 5px; padding: 6px; }
+pre { background:#f7f7f7; padding:10px; max-height:240px; overflow:auto; }
+canvas { margin-top:20px; }
+</style>
+</head>
+<body>
+<h2>Higuchi Fractal Dimension (HFD) 拟合</h2>
+
+<input type="file" id="fileInput" accept=".xlsx,.xls">
+<br>
+<label>ID: <select id="idSelect"><option>（请先上传 Excel）</option></select></label>
+<label>列名: <select id="colSelect"><option>（请先上传 Excel）</option></select></label>
+<br>
+<label>最大延迟 k_max: <input id="kMax" type="number" value="10" style="width:80px"></label>
+<label>子序列采样 q_max: <input id="qMax" type="number" value="5" style="width:80px"></label>
+<br>
+<label>z-score 标准化: <select id="standardize"><option value="true">开启</option><option value="false">关闭</option></select></label>
+<label>低通滤波: <select id="lowpass"><option value="true">开启</option><option value="false">关闭</option></select></label>
+<br><br>
+<button id="runBtn">运行 HFD 拟合</button>
+<hr>
+<h3>结果：</h3>
+<pre id="output">（等待运行）</pre>
+<canvas id="hfdChart" width="900" height="400"></canvas>
+<button id="downloadCsv">下载 CSV</button>
+
+<script>
+// 全局变量
+let rawData = [], ids = [], colNames = [];
+
+// 读取 Excel
+document.getElementById('fileInput').addEventListener('change', e=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev){
+    const data = new Uint8Array(ev.target.result);
+    const wb = XLSX.read(data, {type:'array'});
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    rawData = XLSX.utils.sheet_to_json(sheet, {defval:null});
+
+    // 更新 ID 下拉框
+    const idKey = Object.keys(rawData[0]).find(k=>/ID/i.test(k));
+    ids = [...new Set(rawData.map(r=>r[idKey]))];
+    const idSelect = document.getElementById('idSelect');
+    idSelect.innerHTML = '';
+    ids.forEach(id=>{
+      const opt = document.createElement('option'); opt.value=id; opt.textContent=id; idSelect.appendChild(opt);
+    });
+
+    // 更新列名下拉
+    colNames = Object.keys(rawData[0]).filter(k=>!/ID/i.test(k));
+    const colSelect = document.getElementById('colSelect');
+    colSelect.innerHTML = '';
+    colNames.forEach(c=>{
+      const opt = document.createElement('option'); opt.value=c; opt.textContent=c; colSelect.appendChild(opt);
+    });
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+// 简单低通滤波（RC 一阶）
+function lowpassFilter(signal, fc, fs){
+  const RC = 1/(2*Math.PI*fc);
+  const dt = 1/fs;
+  const alpha = dt/(RC+dt);
+  const y = [signal[0]];
+  for(let i=1;i<signal.length;i++) y.push(y[i-1]+alpha*(signal[i]-y[i-1]));
+  return y;
+}
+
+// HFD 计算
+function computeHFD(signal, kMax, qMax){
+  const N = signal.length;
+  const results = [];
+  for(let m=1; m<=kMax; m++){
+    const Lm_vals = new Array(kMax).fill(NaN);
+    for(let k=1; k<=kMax; k++){
+      const nMax = Math.floor((N-m)/k);
+      const use_q = Math.min(qMax, nMax);
+      if(use_q>0){
+        let diff_sum = 0;
+        for(let j=1;j<=use_q;j++){
+          diff_sum += Math.abs(signal[m+j*k-1]-signal[m+(j-1)*k-1]);
+        }
+        Lm_vals[k-1] = diff_sum*(N-1)/(use_q*k*k);
+      }
+    }
+    const validIdx = Lm_vals.map((v,i)=>(!isNaN(v)&&v>0)?i:null).filter(v=>v!==null);
+    const k_list = validIdx.map(i=>i+1);
+    const L_list = k_list.map(i=>Lm_vals[i-1]);
+    const x = k_list.map(v=>Math.log(1/v));
+    const y = L_list.map(v=>Math.log(v));
+    // 拟合
+    const n = x.length;
+    const meanX = x.reduce((a,b)=>a+b,0)/n;
+    const meanY = y.reduce((a,b)=>a+b,0)/n;
+    let num=0, den=0;
+    for(let i=0;i<n;i++){ num+= (x[i]-meanX)*(y[i]-meanY); den+= (x[i]-meanX)**2; }
+    const slope = num/den; // HFD
+    const intercept = meanY - slope*meanX;
+    const y_fit = x.map(v=>slope*v+intercept);
+    results.push({m, k_list, L_list, x, y, y_fit, HFD:slope});
+  }
+  return results;
+}
+
+// 绘图
+let chart;
+function drawHFD(results){
+  const ctx = document.getElementById('hfdChart');
+  if(chart) chart.destroy();
+  const datasets = results.map(r=>{
+    return {
+      label:'m='+r.m,
+      data:r.x.map((v,i)=>({x:v, y:r.y[i]})),
+      borderColor:`hsl(${r.m*30%360},70%,50%)`,
+      backgroundColor:'transparent',
+      showLine:true,
+      tension:0
+    };
+  });
+  chart = new Chart(ctx,{
+    type:'line',
+    data:{datasets},
+    options:{
+      scales:{x:{type:'linear',title:{text:'log(1/k)',display:true}},y:{title:{text:'log(Lm)',display:true}}},
+      plugins:{legend:{display:true}}
+    }
+  });
+}
+
+// 运行
+document.getElementById('runBtn').addEventListener('click',()=>{
+  const id = document.getElementById('idSelect').value;
+  const col = document.getElementById('colSelect').value;
+  const kMax = parseInt(document.getElementById('kMax').value);
+  const qMax = parseInt(document.getElementById('qMax').value);
+  const doStd = document.getElementById('standardize').value==='true';
+  const doLP = document.getElementById('lowpass').value==='true';
+
+  if(!id || !col){ alert('请选择 ID 和列名'); return; }
+
+  let sub = rawData.filter(r=>r[Object.keys(rawData[0]).find(k=>/ID/i.test(k))]==id);
+  let signal = sub.map(r=>r[col]).filter(v=>isFinite(v));
+  if(doStd){
+    const meanV = signal.reduce((a,b)=>a+b,0)/signal.length;
+    const stdV = Math.sqrt(signal.reduce((s,v)=>s+(v-meanV)**2,0)/(signal.length-1));
+    signal = signal.map(v=>(v-meanV)/stdV);
+  }
+  if(doLP) signal = lowpassFilter(signal,5,60);
+
+  const res = computeHFD(signal,kMax,qMax);
+  document.getElementById('output').textContent = JSON.stringify(res,null,2);
+  drawHFD(res);
+  window.hfdResults = res; // 全局
+});
+
+// 导出 CSV
+document.getElementById('downloadCsv').addEventListener('click',()=>{
+  if(!window.hfdResults){ alert('无结果'); return; }
+  let csv = 'm,k_list,L_list,HFD\n';
+  window.hfdResults.forEach(r=>{
+    const kStr = r.k_list.join('|');
+    const LStr = r.L_list.join('|');
+    csv+= `${r.m},"${kStr}","${LStr}",${r.HFD}\n`;
+  });
+  const blob = new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download='HFD_results.csv'; a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>

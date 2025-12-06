@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cao Method Tau Analysis</title>
+<!-- SheetJS 用于 Excel 读取/写入 -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<!-- Plotly 用于绘图 -->
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; }
+h2 { margin-top: 0; }
+#plots { display: flex; flex-wrap: wrap; gap: 20px; }
+.plot-container { width: 500px; height: 400px; }
+</style>
+</head>
+<body>
+
+<h2>Cao Method Tau Analysis</h2>
+
+<div>
+    <label for="fileInput">选择 Excel 文件：</label>
+    <input type="file" id="fileInput" accept=".xlsx">
+</div>
+<div>
+    <label for="fsInput">采样率 (Hz):</label>
+    <input type="number" id="fsInput" value="60">
+    <label for="cutoffInput">低通截止频率 (Hz):</label>
+    <input type="number" id="cutoffInput" value="5">
+    <label for="orderInput">滤波阶数:</label>
+    <input type="number" id="orderInput" value="4">
+    <label for="maxMInput">最大 m:</label>
+    <input type="number" id="maxMInput" value="5">
+    <label for="maxTauInput">最大 tau:</label>
+    <input type="number" id="maxTauInput" value="30">
+</div>
+<div>
+    <button id="runBtn">运行分析</button>
+</div>
+<div>
+    <button id="exportBtn">导出结果 Excel</button>
+</div>
+<h3>结果表格</h3>
+<div id="resultsTable"></div>
+
+<h3>绘图</h3>
+<div id="plots"></div>
+
+<script>
+// =====================
+// 工具函数
+// =====================
+
+// Butterworth 低通滤波 (简单数字滤波近似)
+function butterLowpassFilter(data, cutoff, fs, order) {
+    const dt = 1/fs;
+    const RC = 1/(2*Math.PI*cutoff);
+    const alpha = dt / (RC + dt);
+    let y = [data[0]];
+    for (let i = 1; i < data.length; i++) {
+        y.push(alpha*data[i] + (1-alpha)*y[i-1]);
+    }
+    return y;
+}
+
+// 相空间嵌入
+function embedSeq(ts, dim, tau) {
+    const N = ts.length - (dim-1)*tau;
+    if (N <= 0) throw '序列太短，无法嵌入';
+    let X = [];
+    for (let i = 0; i < N; i++) {
+        let row = [];
+        for (let j = 0; j < dim; j++) {
+            row.push(ts[i + j*tau]);
+        }
+        X.push(row);
+    }
+    return X;
+}
+
+// 计算 E(m) 和 E1(m)
+function caoE(ts, maxM, tau) {
+    let E = [];
+    for (let m = 1; m <= maxM; m++) {
+        const X_m = embedSeq(ts, m, tau);
+        const X_m1 = embedSeq(ts, m+1, tau);
+        const N = Math.min(X_m.length, X_m1.length);
+        let dists = [], dists_m1 = [];
+        for (let i = 0; i < N; i++) {
+            let minDist = Infinity, jMin = -1;
+            for (let j = 0; j < N; j++) {
+                if (i === j) continue;
+                let dist = 0;
+                for (let k = 0; k < m; k++) dist += (X_m[i][k]-X_m[j][k])**2;
+                dist = Math.sqrt(dist);
+                if (dist < minDist) { minDist = dist; jMin = j; }
+            }
+            dists.push(minDist);
+            let dist1 = 0;
+            for (let k = 0; k < m+1; k++) dist1 += (X_m1[i][k]-X_m1[jMin][k])**2;
+            dists_m1.push(Math.sqrt(dist1));
+        }
+        let ratio = dists_m1.map((v,i) => v/dists[i]);
+        E.push(ratio.reduce((a,b)=>a+b,0)/ratio.length);
+    }
+    let E1 = [];
+    for (let i=0;i<E.length-1;i++) E1.push(E[i]/E[i+1]);
+    return {E,E1};
+}
+
+// =====================
+// Cao 方法 tau 估计
+// =====================
+function cCTau(ts, maxTau = 200, m = 2, rFrac = 0.15) {
+    const N = ts.length;
+    const r = rFrac * std(ts);
+    let E1_tau = [];
+
+    for (let tau = 1; tau <= maxTau; tau++) {
+        const C1 = corrIntegral(ts, m, tau, r);
+        const C2 = corrIntegral(ts, m+1, tau, r);
+        E1_tau.push(C2 !== 0 ? C1 / C2 : NaN);
+    }
+
+    return findLocalMin(E1_tau);
+}
+
+// 相关积分
+function corrIntegral(ts, m, tau, r) {
+    const N = ts.length - (m-1)*tau;
+    if (N <= 0) return 0;
+    let Y = [];
+    for (let i = 0; i < N; i++) {
+        let row = [];
+        for (let j = 0; j < m; j++) {
+            row.push(ts[i + j*tau]);
+        }
+        Y.push(row);
+    }
+    let count = 0;
+    for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) {
+            let dist = 0;
+            for (let k = 0; k < m; k++) dist += (Y[i][k]-Y[j][k])**2;
+            dist = Math.sqrt(dist);
+            if (dist < r) count++;
+        }
+    }
+    return count / (N*N);
+}
+
+// 数组标准差
+function std(arr) {
+    const mean = arr.reduce((a,b)=>a+b,0)/arr.length;
+    return Math.sqrt(arr.reduce((a,b)=>a+(b-mean)**2,0)/arr.length);
+}
+
+// 查找局部最小点
+function findLocalMin(E) {
+    E = E.map(v=>isNaN(v)?Infinity:v);
+    for (let i = 1; i < E.length-1; i++) {
+        if (E[i] < E[i-1] && E[i] < E[i+1]) return i+1;
+    }
+    let minVal = Math.min(...E);
+    return E.indexOf(minVal)+1;
+}
+
+// =====================
+// 主函数
+// =====================
+document.getElementById('runBtn').addEventListener('click', async ()=>{
+    const fileInput = document.getElementById('fileInput').files[0];
+    if (!fileInput) { alert('请先选择 Excel 文件'); return; }
+
+    const fsVal = Number(document.getElementById('fsInput').value);
+    const cutoffVal = Number(document.getElementById('cutoffInput').value);
+    const orderVal = Number(document.getElementById('orderInput').value);
+    const maxM = Number(document.getElementById('maxMInput').value);
+    const maxTau = Number(document.getElementById('maxTauInput').value);
+
+    const dataBuf = await fileInput.arrayBuffer();
+    const workbook = XLSX.read(dataBuf, {type:'array'});
+    const sheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+    const rawData = XLSX.utils.sheet_to_json(sheet);
+
+    const ids = [...new Set(rawData.map(r=>r.ID))];
+    window.results = [];
+
+    document.getElementById('plots').innerHTML = '';
+
+    for (let id of ids) {
+        const group = rawData.filter(r=>r.ID===id).sort((a,b)=>a.frame-b.frame);
+        const ts = group.map(r=>r.X);
+
+        if (ts.length <= 50) continue;
+
+        const tsFiltered = butterLowpassFilter(ts, cutoffVal, fsVal, orderVal);
+
+        // =====================
+        // 计算 tau
+        // =====================
+        let tauEst = cCTau(tsFiltered, maxTau, 2, 0.15);
+
+        const {E,E1} = caoE(tsFiltered, maxM, tauEst);
+
+        window.results.push({ID:id, tau:tauEst}); 
+
+        // 绘图
+        const plotDiv = document.createElement('div');
+        plotDiv.className = 'plot-container';
+        document.getElementById('plots').appendChild(plotDiv);
+
+        const trace1 = {x:[...Array(E.length).keys()].map(i=>i+1), y:E, mode:'lines+markers', name:'E(m)'};
+        const trace2 = {x:[...Array(E1.length).keys()].map(i=>i+1), y:E1, mode:'lines+markers', name:'E1(m)'};
+        const layout = {title:`ID ${id} - Cao Method (tau=${tauEst}, max m=${maxM})`, xaxis:{title:'m'}, yaxis:{title:'Value'}};
+        Plotly.newPlot(plotDiv, [trace1, trace2], layout);
+    }
+
+    // 导出结果 Excel
+    document.getElementById('exportBtn').addEventListener('click', () => {
+        if (!window.results || window.results.length === 0) {
+            alert('请先运行分析生成结果表格');
+            return;
+        }
+
+        // 将结果转为 SheetJS 可以识别的格式
+        const ws = XLSX.utils.json_to_sheet(window.results);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Params');
+
+        // 下载 Excel
+        XLSX.writeFile(wb, 'Cao_C-C_Tau.xlsx');
+    });
+
+
+    // 显示结果表格
+    let tableHtml = '<table border="1" cellpadding="5"><tr><th>ID</th><th>tau</th></tr>';
+    results.forEach(r=>{
+        tableHtml += `<tr><td>${r.ID}</td><td>${r.tau}</td></tr>`;
+    });
+    tableHtml += '</table>';
+    document.getElementById('resultsTable').innerHTML = tableHtml;
+});
+</script>
+
+</body>
+</html>

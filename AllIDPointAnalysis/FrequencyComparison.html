@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>平均频率对比 - 实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/IDPointAnalysis/ChartPage.css">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    .id-row { margin-top: 12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    #idSelect { padding:6px 8px; border-radius:6px; border:1px solid #e6e9ef; min-width:160px; }
+    #generateBtn { padding:8px 12px; border-radius:8px; border:0; background:#1f6feb; color:#fff; cursor:pointer; }
+    .chart-area { margin-top: 1.5rem; text-align:center; }
+    canvas#frequencyChart { max-width:720px; width:100%; height:320px; display:block; margin:0 auto; background:#fff; border-radius:8px; padding:12px; box-shadow:0 6px 18px rgba(20,20,40,0.05); }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+          <li class="nav-item" id="In-depth analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">🔍</span>
+              <span class="text">深度分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+    
+   <div class="dropdown-menu" id="deep-analysis-dropdown">
+      <div class="dropdown-item">样本熵</div>
+      <div class="dropdown-item">近似熵</div>
+      <div class="dropdown-item">HFD</div>
+      <div class="dropdown-item">RQA</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>平均频率对比</h2>
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择Excel文件或拖拽文件到此处</p>
+          <p class="file-info">支持XLSX、CSV等格式。请包含列：ID, X, Y, Time</p>
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display: none;">
+        </div>
+        <button class="upload-btn" id="selectFileBtn">选择Excel文件</button>
+      </div>
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus"><p>等待上传...</p></div>
+      </div>
+
+      <div class="id-row">
+        <label for="idSelect">选择 ID：</label>
+        <select id="idSelect"><option value="">（请先上传 Excel）</option></select>
+        <button id="generateBtn" disabled>生成图表</button>
+      </div>
+
+      <div class="action-section">
+        <button class="download-btn" id="downloadSVG" disabled>下载（SVG）</button>
+        <button class="download-btn" id="downloadPNG" disabled>下载（PNG）</button>
+      </div>
+
+      <div class="chart-area">
+        <canvas id="frequencyChart"></canvas>
+        <p class="small" id="chartNote">尚未生成图表。</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const dataProcessing = document.getElementById('data-processing');
+      const dataAnalysis = document.getElementById('data-analysis');
+      const deepAnalysis = document.getElementById('In-depth analysis');
+      const processingDropdown = document.getElementById('processing-dropdown');
+      const analysisDropdown = document.getElementById('analysis-dropdown');
+      const deepAnalysisDropdown = document.getElementById('deep-analysis-dropdown');
+      
+      // 隐藏所有下拉框
+      function hideAllDropdowns() {
+        processingDropdown.style.display = 'none';
+        analysisDropdown.style.display = 'none';
+        deepAnalysisDropdown.style.display = 'none';
+      }
+      
+      // 数据处理点击事件
+      dataProcessing.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        processingDropdown.style.display = 'block';
+      });
+      
+      // 数据分析点击事件
+      dataAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        analysisDropdown.style.display = 'block';
+      });
+
+      deepAnalysis.addEventListener('click', function(e) {
+        e.preventDefault();
+        hideAllDropdowns();
+        deepAnalysisDropdown.style.display = 'block';
+      });
+      
+      // 点击其他地方隐藏下拉框
+      document.addEventListener('click', function(e) {
+        if (!dataProcessing.contains(e.target) && 
+            !dataAnalysis.contains(e.target) &&
+            !deepAnalysis.contains(e.target) &&
+            !processingDropdown.contains(e.target) &&
+            !analysisDropdown.contains(e.target)&& 
+            !deepAnalysisDropdown.contains(e.target)) {
+          hideAllDropdowns();
+        }
+      });
+      
+      
+      // 下拉项点击事件
+      document.querySelectorAll('.dropdown-item').forEach(item => {
+          item.addEventListener('click', function() {
+        const text = this.textContent;
+        if (text === '上传视频') {
+        // 跳转到上传视频页面
+        window.location.href = '../index/OpenVideo.html';
+      } else if (text === '剪辑视频') {
+        // 跳转到剪辑视频页面
+        window.location.href = '../index/ClipVideo.html';
+      } else if (text === '视频识别') {
+        // 跳转到视频识别页面
+        window.location.href = '../index/VideoRecognition.html';
+      } else if (text === '每个ID点分析结果') {
+        // 跳转到每个ID点分析结果页面
+        window.location.href = '../index/IDPointAnalysis.html';
+      } else if (text === '所有ID点分析结果') {
+        // 跳转到所有ID点分析结果页面
+        window.location.href = '../index/AllIDPointAnalysis.html';
+      } else if (text === '热力图') {
+        // 跳转到热力图页面
+        window.location.href = '../index/HeatMap.html';
+      } else  if (text === '样本熵') {
+        // 跳转到样本熵页面
+        window.location.href = '../DeepAnalysis/SampleEntropy.html';
+      } else if (text === '近似熵') {
+        // 跳转到近似熵页面
+        window.location.href = '../DeepAnalysis/ApproximateEntropy.html';
+      } else if (text === 'HFD') {
+        // 跳转到HFD页面
+        window.location.href = '../DeepAnalysis/HFD.html';
+      } else if (text === 'RQA') {
+        // 跳转到RQA页面
+        window.location.href = '../DeepAnalysis/RQA.html';
+      } else {
+      alert(`你选择了: ${text}`);
+      hideAllDropdowns();
+    }
+      });
+      });
+
+    });
+// ---------- 主功能脚本 ----------
+  document.addEventListener('DOMContentLoaded', function() {
+    const uploadArea = document.getElementById('uploadArea');
+    const fileInput = document.getElementById('fileInput');
+    const selectFileBtn = document.getElementById('selectFileBtn');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const idSelect = document.getElementById('idSelect');
+    const generateBtn = document.getElementById('generateBtn');
+    const chartNote = document.getElementById('chartNote');
+    const downloadSVG = document.getElementById('downloadSVG');
+    const downloadPNG = document.getElementById('downloadPNG');
+    let excelData = null;
+    let chartInstance = null;
+    let processedResults = [];
+
+    selectFileBtn.addEventListener('click', ()=> fileInput.click());
+    uploadArea.addEventListener('click', ()=> fileInput.click());
+
+    uploadArea.addEventListener('dragover', e=>{ e.preventDefault(); uploadArea.classList.add('drag-over'); });
+    uploadArea.addEventListener('dragleave', ()=> uploadArea.classList.remove('drag-over'));
+    uploadArea.addEventListener('drop', function(e){
+      e.preventDefault(); uploadArea.classList.remove('drag-over');
+      if (e.dataTransfer.files.length>0) {
+        const file = e.dataTransfer.files[0];
+        if (/\.(xlsx|xls|csv)$/i.test(file.name)) handleFileUpload(file);
+        else showStatus('请选择 Excel 文件！','error');
+      }
+    });
+
+    fileInput.addEventListener('change', function(e){
+      if (e.target.files.length>0) handleFileUpload(e.target.files[0]);
+    });
+
+    function showStatus(message, status){
+      uploadStatus.innerHTML = `<p class="${status}">${message}</p>`;
+    }
+
+    function handleFileUpload(file){
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        let workbook;
+        try {
+          if (file.name.toLowerCase().endsWith('.csv')) {
+            workbook = XLSX.read(ev.target.result, {type:'binary'});
+          } else {
+            workbook = XLSX.read(ev.target.result, {type:'binary'});
+          }
+        } catch(e){
+          workbook = XLSX.read(new Uint8Array(ev.target.result), {type:'array'});
+        }
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const json = XLSX.utils.sheet_to_json(firstSheet, {raw:true});
+        if (!json || json.length===0) { showStatus('表格为空','error'); return; }
+        excelData = json;
+        populateIDSelect();
+        showStatus(`读取成功，发现 ${json.length} 行数据。`, 'success');
+        generateBtn.disabled = false;
+      };
+      reader.readAsBinaryString(file);
+    }
+
+    function populateIDSelect(){
+      idSelect.innerHTML = '';
+      const norm = {};
+      Object.keys(excelData[0]).forEach(k=> norm[k.toLowerCase()] = k);
+      if (!norm['id'] || !norm['x'] || !norm['y'] || !norm['time']) {
+        showStatus('缺少必要列：ID/X/Y/Time','error');
+        generateBtn.disabled = true; return;
+      }
+      const ids = Array.from(new Set(excelData.map(r=>Number(r[norm['id']])))).filter(v=>!Number.isNaN(v)).sort((a,b)=>a-b);
+      const ph = document.createElement('option'); ph.value=''; ph.textContent='— 请选择 ID —'; idSelect.appendChild(ph);
+      ids.forEach(id=>{
+        const opt = document.createElement('option'); opt.value = id; opt.textContent = id; idSelect.appendChild(opt);
+      });
+    }
+
+    // ---------- 信号处理函数 ----------
+    function interp1_linear(xIn, yIn, xOut){
+      const yOut = new Float64Array(xOut.length);
+      for(let i=0;i<xOut.length;i++){
+        const x = xOut[i];
+        if(x <= xIn[0]){ yOut[i] = yIn[0]; continue }
+        if(x >= xIn[xIn.length-1]){ yOut[i] = yIn[yIn.length-1]; continue }
+        let j = 0; while(!(xIn[j] <= x && x <= xIn[j+1])) j++;
+        const t = (x - xIn[j]) / (xIn[j+1] - xIn[j]);
+        yOut[i] = yIn[j] + t*(yIn[j+1] - yIn[j]);
+      }
+      return Array.from(yOut);
+    }
+    function movingAvg(data, windowSize){
+      const N = data.length; const out = new Array(N).fill(0);
+      for(let i=0;i<N;i++){
+        let sum=0,count=0;
+        for(let k=0;k<windowSize;k++){ const idx=i-k; if(idx<0) break; sum+=data[idx]; count++; }
+        out[i]=sum/count;
+      }
+      const out2 = new Array(N).fill(0);
+      for(let i=N-1;i>=0;i--){
+        let sum=0,count=0;
+        for(let k=0;k<windowSize;k++){ const idx=i+k; if(idx>=N) break; sum+=out[idx]; count++; }
+        out2[i]=sum/count;
+      }
+      return out2;
+    }
+    function findPeaks(vec, minProminence=0){
+      const N=vec.length; const peaks=[]; const locs=[];
+      for(let i=1;i<N-1;i++){
+        if(vec[i]>vec[i-1] && vec[i]>vec[i+1]){
+          let leftMin=vec[i]; for(let L=i;L>=0;L--){ if(vec[L]>vec[i]) break; leftMin=Math.min(leftMin,vec[L]); }
+          let rightMin=vec[i]; for(let R=i;R<N;R++){ if(vec[R]>vec[i]) break; rightMin=Math.min(rightMin,vec[R]); }
+          const prom=vec[i]-Math.max(leftMin,rightMin);
+          if(prom>=minProminence){ peaks.push(vec[i]); locs.push(i); }
+        }
+      }
+      return {peaks,locs};
+    }
+    function calcInstantFreq(locsPeaks, locsTroughs, Fs, timeArr){
+      const freq=[]; const timePts=[];
+      for(let i=0;i<locsPeaks.length;i++){
+        const peakIdx=locsPeaks[i];
+        const validT=locsTroughs.filter(t=>t>peakIdx);
+        if(validT.length>0){
+          const td=(validT[0]-peakIdx)/Fs;
+          if(td>0){ freq.push(1/(2*td)); timePts.push(timeArr[peakIdx]); }
+        }
+      }
+      return {freq,timePts};
+    }
+
+    // ---------- 生成所有ID平均频率柱状图 ----------
+    generateBtn.addEventListener('click', function(){
+      if (!excelData) { alert('请先上传 Excel'); return; }
+      const selectedID = idSelect.value;
+      if (!selectedID) { alert('请选择 ID'); return; }
+      const norm = {}; Object.keys(excelData[0]).forEach(k=> norm[k.toLowerCase()] = k);
+      const idKey = norm['id'], xKey = norm['x'], yKey = norm['y'], tKey = norm['time'];
+      const allIDs = Array.from(new Set(excelData.map(r=>Number(r[idKey])))).filter(v=>!Number.isNaN(v)).sort((a,b)=>a-b);
+      const maxID = Number(selectedID);
+      const idsToPlot = allIDs.filter(id=>id<=maxID);
+
+      processedResults = idsToPlot.map(id=>{
+        let rows = excelData.filter(r => Number(r[idKey]) === id);
+        let timeArr = rows.map(r=>Number(r[tKey]));
+        let xArr = rows.map(r=>Number(r[xKey]));
+        let yArr = rows.map(r=>Number(r[yKey]));
+        const idx = timeArr.map((v,i)=>[v,i]).sort((a,b)=>a[0]-b[0]).map(p=>p[1]);
+        timeArr = idx.map(i=>timeArr[i]); xArr = idx.map(i=>xArr[i]); yArr = idx.map(i=>yArr[i]);
+        const diffs=[]; for(let i=1;i<timeArr.length;i++) diffs.push(timeArr[i]-timeArr[i-1]);
+        const meanDiff = diffs.reduce((a,b)=>a+b,0)/Math.max(diffs.length,1);
+        const stdDiff = Math.sqrt(diffs.map(d=>(d-meanDiff)*(d-meanDiff)).reduce((a,b)=>a+b,0)/(Math.max(diffs.length-1,1)));
+        if(stdDiff>1e-10*Math.abs(meanDiff)){
+          const uniformTime=[]; const tmin=Math.min(...timeArr),tmax=Math.max(...timeArr); const L=timeArr.length;
+          for(let k=0;k<L;k++) uniformTime.push(tmin + (tmax-tmin)*k/(L-1));
+          xArr=interp1_linear(timeArr,xArr,uniformTime); yArr=interp1_linear(timeArr,yArr,uniformTime);
+          timeArr=uniformTime;
+        }
+        const Fs = 1/((timeArr[1]-timeArr[0])||1);
+        const windowSize=5;
+        const xFilt = movingAvg(xArr, windowSize);
+        const yFilt = movingAvg(yArr, windowSize);
+        const stdX = Math.sqrt(xFilt.map(v=>v-xFilt.reduce((a,b)=>a+b,0)/xFilt.length).map(v=>v*v).reduce((a,b)=>a+b,0)/xFilt.length);
+        const stdY = Math.sqrt(yFilt.map(v=>v-yFilt.reduce((a,b)=>a+b,0)/yFilt.length).map(v=>v*v).reduce((a,b)=>a+b,0)/yFilt.length);
+        const minPromX=0.5*stdX; const minPromY=0.5*stdY;
+        const peaksX=findPeaks(xFilt,minPromX); const peaksY=findPeaks(yFilt,minPromY);
+        const troughsX=findPeaks(xFilt.map(v=>-v),minPromX); const troughsY=findPeaks(yFilt.map(v=>-v),minPromY);
+        const fx=calcInstantFreq(peaksX.locs,troughsX.locs,Fs,timeArr);
+        const fy=calcInstantFreq(peaksY.locs,troughsY.locs,Fs,timeArr);
+        const meanFx = fx.freq.length? fx.freq.reduce((a,b)=>a+b,0)/fx.freq.length:0;
+        const meanFy = fy.freq.length? fy.freq.reduce((a,b)=>a+b,0)/fy.freq.length:0;
+        return {id, meanFx, meanFy};
+      });
+
+      const labels = processedResults.map(r=>r.id);
+      const dataX = processedResults.map(r=>r.meanFx);
+      const dataY = processedResults.map(r=>r.meanFy);
+
+      const ctx = document.getElementById('frequencyChart').getContext('2d');
+      if(chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx,{
+        type:'bar',
+        data:{
+          labels:labels,
+          datasets:[
+            {label:'X 平均频率', data:dataX, backgroundColor:'#4e79a7'},
+            {label:'Y 平均频率', data:dataY, backgroundColor:'#f28e2b'}
+          ]
+        },
+        options:{
+          responsive:true,
+          plugins:{legend:{display:true}},
+          scales:{y:{beginAtZero:true}}
+        }
+      });
+      chartNote.textContent = `已生成 ID 1 ~ ${selectedID} 的平均频率柱状图`;
+      downloadSVG.disabled=false; downloadPNG.disabled=false;
+    });
+
+    downloadSVG.addEventListener('click', function(){
+      if(!chartInstance){ alert('请先生成图表！'); return; }
+      const svg = chartInstance.toBase64Image('image/svg+xml');
+      const a = document.createElement('a'); a.href=svg; a.download=`freq_ID1-${idSelect.value}.svg`; a.click();
+      showStatus('已下载 SVG','success');
+    });
+
+    downloadPNG.addEventListener('click', function(){
+      if(!chartInstance){ alert('请先生成图表！'); return; }
+      const png = chartInstance.toBase64Image('image/png');
+      const a = document.createElement('a'); a.href=png; a.download=`freq_ID1-${idSelect.value}.png`; a.click();
+      showStatus('已下载 PNG','success');
+    });
+
+  });
+  </script>
+</body>
+</html>

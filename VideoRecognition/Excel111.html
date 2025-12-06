@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Excel表格 - 视频点追踪实验室</title>
+  <link rel="stylesheet" href="../CSS/001.css">
+  <link rel="stylesheet" href="../CSS/VideoRecognition/ExcelTable.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: Arial; }
+    #canvas { border:1px solid black; cursor:crosshair; display:none; margin-top:15px; }
+    #controls { margin-top:10px; display:none; }
+    #progressContainer { margin-top:10px; display:none; }
+  </style>
+</head>
+<body>
+  <header class="main-header">
+    <div class="header-container">
+      <nav class="main-navigation">
+        <ul class="nav-menu">
+          <li class="nav-item" id="data-processing">
+            <a href="#" class="nav-link">
+              <span class="icon">📦</span>
+              <span class="text">数据处理</span>
+            </a>
+          </li>
+          <li class="nav-item active" id="data-analysis">
+            <a href="#" class="nav-link">
+              <span class="icon">📈</span>
+              <span class="text">数据分析</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  
+  <!-- 下拉选项框 -->
+  <div class="dropdown-container">
+    <div class="dropdown-menu" id="processing-dropdown">
+      <div class="dropdown-item">上传视频</div>
+      <div class="dropdown-item">剪辑视频</div>
+    </div>
+    
+    <div class="dropdown-menu" id="analysis-dropdown">
+      <div class="dropdown-item">视频识别</div>
+      <div class="dropdown-item">每个ID点分析结果</div>
+      <div class="dropdown-item">所有ID点分析结果</div>
+      <div class="dropdown-item">热力图</div>
+    </div>
+  </div>
+  
+  <main class="main-content">
+    <section class="content-section">
+      <h2>Excel表格 - 视频点追踪</h2>
+      
+      <!-- 上传视频区域 -->
+      <div class="upload-section">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📊</div>
+          <p>点击选择视频文件或拖拽文件到此处</p>
+          <p class="file-info">支持MP4、AVI、MOV等格式</p>
+          <input type="file" id="fileInput" accept="video/*" style="display: none;">
+        </div>
+        <button class="upload-btn" id="selectFileBtn">选择视频文件</button>
+      </div>
+      
+      <!-- 状态显示区域 -->
+      <div class="status-section">
+        <div class="upload-status" id="uploadStatus">
+          <p>等待上传...</p>
+        </div>
+      </div>
+      
+      <!-- 点追踪部分 -->
+      <video id="video" style="display:none"></video>
+      <canvas id="canvas"></canvas>
+      <div id="controls">
+        <button id="setPoint">框选标记点</button>
+        <button id="startTrack">开始追踪并导出Excel</button>
+      </div>
+      <div id="progressContainer">
+        <progress id="progressBar" value="0" max="1" style="width:400px;"></progress>
+        <span id="progressText">0%</span>
+      </div>
+    </section>
+  </main>
+  
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // ====== 导航菜单逻辑 ======
+  const dataProcessing = document.getElementById('data-processing');
+  const dataAnalysis = document.getElementById('data-analysis');
+  const processingDropdown = document.getElementById('processing-dropdown');
+  const analysisDropdown = document.getElementById('analysis-dropdown');
+  function hideAllDropdowns() {
+    processingDropdown.style.display = 'none';
+    analysisDropdown.style.display = 'none';
+  }
+  dataProcessing.addEventListener('click', e=>{
+    e.preventDefault(); hideAllDropdowns(); processingDropdown.style.display='block';
+  });
+  dataAnalysis.addEventListener('click', e=>{
+    e.preventDefault(); hideAllDropdowns(); analysisDropdown.style.display='block';
+  });
+  document.addEventListener('click', e=>{
+    if (!dataProcessing.contains(e.target) && 
+        !dataAnalysis.contains(e.target) &&
+        !processingDropdown.contains(e.target) &&
+        !analysisDropdown.contains(e.target)) hideAllDropdowns();
+  });
+  document.querySelectorAll('.dropdown-item').forEach(item=>{
+    item.addEventListener('click', function(){
+      const text = this.textContent;
+      if (text === '上传视频') window.location.href = '../OpenVideo.html';
+      else if (text === '剪辑视频') window.location.href = '../ClipVideo.html';
+      else if (text === '视频识别') window.location.href = '../VideoRecognition.html';
+      else if (text === '每个ID点分析结果') window.location.href = '../IDPointAnalysis.html';
+      else if (text === '所有ID点分析结果') window.location.href = '../AllIDPointAnalysis.html';
+      else if (text === '热力图') window.location.href = '../HeatMap.html';
+    });
+  });
+
+  // ====== 上传逻辑 ======
+  const uploadArea = document.getElementById('uploadArea');
+  const fileInput = document.getElementById('fileInput');
+  const selectFileBtn = document.getElementById('selectFileBtn');
+  const uploadStatus = document.getElementById('uploadStatus');
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+  const controls = document.getElementById("controls");
+  const progressContainer = document.getElementById("progressContainer");
+  const progressBar = document.getElementById("progressBar");
+  const progressText = document.getElementById("progressText");
+
+  // === 新增按钮 ===
+  const setPointBtn = document.getElementById("setPoint");
+  const startTrackBtn = document.getElementById("startTrack");
+  const standardBtn = document.createElement("button");
+  standardBtn.id = "setStandard";
+  standardBtn.textContent = "框选标准点";
+  controls.insertBefore(standardBtn, setPointBtn);
+
+  // ====== 全局变量 ======
+  let uploadedVideo = null;
+  let standardPoint = null;
+  let trackingPoints = [];
+  let marking = false, selectingStandard = false;
+  let startX, startY, rect;
+  let results = [];
+  let fps = 60, step = 1 / 60, frameIndex = 0;
+
+  selectFileBtn.addEventListener('click', ()=>fileInput.click());
+  uploadArea.addEventListener('click', ()=>fileInput.click());
+
+  fileInput.addEventListener('change', e=>{
+    if (e.target.files.length > 0) handleFileUpload(e.target.files[0]);
+  });
+  uploadArea.addEventListener('dragover', e=>{ e.preventDefault(); uploadArea.classList.add('drag-over'); });
+  uploadArea.addEventListener('dragleave', ()=>uploadArea.classList.remove('drag-over'));
+  uploadArea.addEventListener('drop', e=>{
+    e.preventDefault(); uploadArea.classList.remove('drag-over');
+    if (e.dataTransfer.files.length > 0) handleFileUpload(e.dataTransfer.files[0]);
+  });
+
+  function handleFileUpload(file){
+    if (!file.type.startsWith('video/')) return showStatus('请选择视频文件！', 'error');
+    uploadedVideo = file;
+    showStatus(`文件名: ${file.name}<br>大小: ${(file.size/(1024*1024)).toFixed(2)}MB`, 'info');
+
+    video.src = URL.createObjectURL(file);
+    video.load();
+    video.onloadedmetadata = ()=>{
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      fps = 60; step = 1 / 60; // 固定为 60Hz
+      video.currentTime = 0;
+      canvas.style.display="block";
+      controls.style.display="block";
+      progressContainer.style.display="block";
+    };
+    video.onseeked = ()=>ctx.drawImage(video,0,0,canvas.width,canvas.height);
+  }
+
+  function showStatus(message, status){
+    uploadStatus.innerHTML = `<p class="${status}">${message}</p>`;
+  }
+
+  // ====== 框选标准点 ======
+  standardBtn.onclick = ()=>{
+    selectingStandard = true;
+    marking = false;
+    alert("请框选标准点区域");
+  };
+
+  // ====== 框选标记点 ======
+  setPointBtn.onclick = ()=>{
+    if (!standardPoint){
+      alert("请先框选标准点！");
+      return;
+    }
+    marking = true;
+    selectingStandard = false;
+  };
+
+  canvas.addEventListener("mousedown", e=>{
+    if(!marking && !selectingStandard) return;
+    startX = e.offsetX; startY = e.offsetY; rect=null;
+    canvas.onmousemove = ev=>{
+      const x = ev.offsetX, y=ev.offsetY;
+      rect = {x:Math.min(startX,x), y:Math.min(startY,y), w:Math.abs(x-startX), h:Math.abs(y-startY)};
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      ctx.strokeStyle = selectingStandard ? "orange" : "blue";
+      ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+    };
+  });
+
+  canvas.addEventListener("mouseup", e=>{
+    if(!marking && !selectingStandard) return;
+    canvas.onmousemove=null;
+    if(!rect || rect.w<5 || rect.h<5){ marking=false; selectingStandard=false; return; }
+    
+    const imgData = ctx.getImageData(rect.x,rect.y,rect.w,rect.h);
+    const gray = calcGray(imgData);
+    const size = Math.round((rect.w + rect.h)/2);
+
+    if(selectingStandard){
+      standardPoint = {roi:{...rect}, gray, size};
+      ctx.strokeStyle="orange"; ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+      ctx.fillStyle="orange"; ctx.fillText("标准点",rect.x+5,rect.y+15);
+      selectingStandard=false;
+      alert(`✅ 标准点灰度=${gray.toFixed(2)}, 尺寸=${size}px`);
+    } else if(marking){
+      const id = prompt("输入该点ID:");
+      if(id){
+        ctx.strokeStyle="red"; ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);
+        ctx.fillStyle="red"; ctx.fillText(id,rect.x+5,rect.y+15);
+        trackingPoints.push({id,roi:{...rect},template:imgData,gray,size});
+      }
+      marking=false;
+    }
+  });
+
+  // ====== 开始追踪 ======
+  startTrackBtn.onclick=()=>{
+    if(trackingPoints.length===0){ alert("请先框选至少一个标记点！"); return; }
+    results=[]; frameIndex=0; progressBar.value=0; progressText.textContent="0%";
+    video.currentTime=0; video.onseeked=processFrame;
+  };
+
+  function processFrame(){
+    ctx.drawImage(video,0,0,canvas.width,canvas.height);
+    const frame = ctx.getImageData(0,0,canvas.width,canvas.height);
+    trackingPoints.forEach(pt=>{
+      let {x,y} = matchTemplate(frame, pt);
+      const gray = calcGray(ctx.getImageData(x-pt.roi.w/2,y-pt.roi.h/2,pt.roi.w,pt.roi.h));
+      const size = (pt.roi.w + pt.roi.h)/2;
+      const grayRatio = gray / standardPoint.gray;
+      const sizeRatio = size / standardPoint.size;
+
+      results.push({
+        frame:frameIndex, ID:pt.id, X:x.toFixed(2), Y:y.toFixed(2),
+        gray:gray.toFixed(2), size:size.toFixed(2),
+        grayRatio:grayRatio.toFixed(3), sizeRatio:sizeRatio.toFixed(3),
+        time:(frameIndex*step).toFixed(3)
+      });
+
+      ctx.strokeStyle="lime"; ctx.beginPath(); ctx.arc(x,y,5,0,2*Math.PI); ctx.stroke();
+      ctx.fillText(pt.id,x+8,y+8);
+      pt.roi={x:x-pt.roi.w/2,y:y-pt.roi.h/2,w:pt.roi.w,h:pt.roi.h};
+    });
+
+    frameIndex++;
+    progressBar.value = video.currentTime / video.duration;
+    progressText.textContent = Math.round(progressBar.value*100)+"%";
+    if(video.currentTime < video.duration){
+      video.currentTime = Math.min(video.currentTime+step, video.duration);
+    }else{
+      exportExcel();
+      progressBar.value=1; progressText.textContent="100%";
+      alert("✅ 追踪完成并导出Excel！");
+    }
+  }
+
+  // ====== 模板匹配 ======
+  function matchTemplate(frame, pt){
+    const {x,y,w,h} = pt.roi;
+    let bestX = x+w/2, bestY = y+h/2, maxScore=-Infinity;
+    const searchSize=20;
+    for(let dy=-searchSize;dy<=searchSize;dy++){
+      for(let dx=-searchSize;dx<=searchSize;dx++){
+        let sx=Math.round(x+dx), sy=Math.round(y+dy);
+        if(sx<0||sy<0||sx+w>=frame.width||sy+h>=frame.height) continue;
+        let patch=ctx.getImageData(sx,sy,w,h);
+        let score=normCorr(patch.data, pt.template.data);
+        if(score>maxScore){ maxScore=score; bestX=sx+w/2; bestY=sy+h/2; }
+      }
+    }
+    return {x:bestX,y:bestY};
+  }
+
+  // ====== 灰度计算 ======
+  function calcGray(imgData){
+    let sum=0,count=0;
+    for(let i=0;i<imgData.data.length;i+=4){
+      const gray=(imgData.data[i]+imgData.data[i+1]+imgData.data[i+2])/3;
+      sum+=gray; count++;
+    }
+    return sum/count;
+  }
+
+  // ====== 归一化相关函数 ======
+  function normCorr(a,b){
+    let meanA=0,meanB=0;
+    for(let i=0;i<a.length;i+=4){ meanA+=a[i]; meanB+=b[i]; }
+    meanA/=a.length/4; meanB/=b.length/4;
+    let num=0,denA=0,denB=0;
+    for(let i=0;i<a.length;i+=4){
+      let da=a[i]-meanA, db=b[i]-meanB;
+      num+=da*db; denA+=da*da; denB+=db*db;
+    }
+    return num/Math.sqrt(denA*denB+1e-6);
+  }
+
+  // ====== 导出 Excel ======
+  function exportExcel(){
+    const ws = XLSX.utils.json_to_sheet(results);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Tracking");
+    XLSX.writeFile(wb,"tracking_results.xlsx");
+  }
+});
+</script>
+</body>
+</html>
